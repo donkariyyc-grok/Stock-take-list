@@ -3,6 +3,7 @@
 const path = require('path');
 const express = require('express');
 const dbApi = require('./db');
+const auth = require('./auth');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -11,6 +12,7 @@ const db = dbApi.openDatabase();
 const app = express();
 const clients = new Set();
 
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -27,8 +29,12 @@ function broadcast(event, data) {
   }
 }
 
-function livePayload() {
+function livePayload(req) {
+  if (!auth.isOwner(req)) {
+    return { locked: true, submissions: [] };
+  }
   return {
+    locked: false,
     ...dbApi.latestStamp(db),
     submissions: dbApi.listSubmissions(db).slice(0, 8)
   };
@@ -40,9 +46,20 @@ app.get('/api/health', (req, res) => {
     ok: true,
     items: cat.items.length,
     units: cat.units.length,
-    suppliers: cat.suppliers.length,
-    submissions: dbApi.listSubmissions(db).length
+    suppliers: cat.suppliers.length
   });
+});
+
+app.get('/api/owner/status', (req, res) => {
+  auth.status(req, res);
+});
+
+app.post('/api/owner/unlock', (req, res) => {
+  auth.unlock(req, res);
+});
+
+app.post('/api/owner/lock', (req, res) => {
+  auth.lock(req, res);
 });
 
 app.get('/api/catalog', (req, res) => {
@@ -50,7 +67,7 @@ app.get('/api/catalog', (req, res) => {
 });
 
 app.get('/api/live', (req, res) => {
-  res.json(livePayload());
+  res.json(livePayload(req));
 });
 
 app.get('/api/events', (req, res) => {
@@ -58,7 +75,7 @@ app.get('/api/events', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
-  res.write(`event: hello\ndata: ${JSON.stringify(livePayload())}\n\n`);
+  res.write(`event: hello\ndata: ${JSON.stringify(livePayload(req))}\n\n`);
   clients.add(res);
   const ping = setInterval(() => {
     try { res.write(': ping\n\n'); } catch (e) { clearInterval(ping); clients.delete(res); }
@@ -69,11 +86,11 @@ app.get('/api/events', (req, res) => {
   });
 });
 
-app.get('/api/submissions', (req, res) => {
+app.get('/api/submissions', auth.requireOwner, (req, res) => {
   res.json({ submissions: dbApi.listSubmissions(db) });
 });
 
-app.get('/api/submissions/:id', (req, res) => {
+app.get('/api/submissions/:id', auth.requireOwner, (req, res) => {
   const submission = dbApi.getSubmission(db, Number(req.params.id));
   if (!submission) return res.status(404).json({ error: 'Submission not found' });
   res.json(submission);
@@ -82,24 +99,34 @@ app.get('/api/submissions/:id', (req, res) => {
 app.post('/api/submissions', (req, res) => {
   try {
     const submission = dbApi.createSubmission(db, req.body || {});
-    broadcast('submission', livePayload());
+    broadcast('submission', { updated: true });
     res.status(201).json(submission);
   } catch (err) {
     sendError(res, err);
   }
 });
 
-app.patch('/api/submissions/:id', (req, res) => {
+app.patch('/api/submissions/:id', auth.requireOwner, (req, res) => {
   try {
     const submission = dbApi.updateStatus(db, Number(req.params.id), String(req.body.status || ''));
-    broadcast('status', livePayload());
+    broadcast('status', { updated: true });
     res.json(submission);
   } catch (err) {
     sendError(res, err);
   }
 });
 
-app.post('/api/items', (req, res) => {
+app.delete('/api/submissions/:id', auth.requireOwner, (req, res) => {
+  try {
+    const result = dbApi.deleteSubmission(db, Number(req.params.id));
+    broadcast('status', { updated: true });
+    res.json(result);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post('/api/items', auth.requireOwner, (req, res) => {
   try {
     const item = dbApi.createItem(db, req.body || {});
     broadcast('catalog', { updated: true });
@@ -109,7 +136,7 @@ app.post('/api/items', (req, res) => {
   }
 });
 
-app.patch('/api/items/:id', (req, res) => {
+app.patch('/api/items/:id', auth.requireOwner, (req, res) => {
   try {
     const item = dbApi.updateItem(db, Number(req.params.id), req.body || {});
     broadcast('catalog', { updated: true });
@@ -119,7 +146,7 @@ app.patch('/api/items/:id', (req, res) => {
   }
 });
 
-app.delete('/api/items/:id', (req, res) => {
+app.delete('/api/items/:id', auth.requireOwner, (req, res) => {
   try {
     const result = dbApi.deleteItem(db, Number(req.params.id));
     broadcast('catalog', { updated: true });
@@ -129,7 +156,7 @@ app.delete('/api/items/:id', (req, res) => {
   }
 });
 
-app.post('/api/suppliers', (req, res) => {
+app.post('/api/suppliers', auth.requireOwner, (req, res) => {
   try {
     const supplier = dbApi.createSupplier(db, req.body || {});
     broadcast('catalog', { updated: true });
@@ -139,7 +166,7 @@ app.post('/api/suppliers', (req, res) => {
   }
 });
 
-app.patch('/api/suppliers/:id', (req, res) => {
+app.patch('/api/suppliers/:id', auth.requireOwner, (req, res) => {
   try {
     const supplier = dbApi.updateSupplier(db, Number(req.params.id), req.body || {});
     broadcast('catalog', { updated: true });
@@ -149,7 +176,7 @@ app.patch('/api/suppliers/:id', (req, res) => {
   }
 });
 
-app.delete('/api/suppliers/:id', (req, res) => {
+app.delete('/api/suppliers/:id', auth.requireOwner, (req, res) => {
   try {
     const result = dbApi.deleteSupplier(db, Number(req.params.id));
     broadcast('catalog', { updated: true });
@@ -159,7 +186,7 @@ app.delete('/api/suppliers/:id', (req, res) => {
   }
 });
 
-app.post('/api/units', (req, res) => {
+app.post('/api/units', auth.requireOwner, (req, res) => {
   try {
     const unit = dbApi.createUnit(db, req.body || {});
     broadcast('catalog', { updated: true });
@@ -169,7 +196,7 @@ app.post('/api/units', (req, res) => {
   }
 });
 
-app.patch('/api/units/:id', (req, res) => {
+app.patch('/api/units/:id', auth.requireOwner, (req, res) => {
   try {
     const unit = dbApi.updateUnit(db, Number(req.params.id), req.body || {});
     broadcast('catalog', { updated: true });
@@ -179,7 +206,7 @@ app.patch('/api/units/:id', (req, res) => {
   }
 });
 
-app.delete('/api/units/:id', (req, res) => {
+app.delete('/api/units/:id', auth.requireOwner, (req, res) => {
   try {
     const result = dbApi.deleteUnit(db, Number(req.params.id));
     broadcast('catalog', { updated: true });
@@ -189,13 +216,13 @@ app.delete('/api/units/:id', (req, res) => {
   }
 });
 
-app.get('/api/export/stock.csv', (req, res) => {
+app.get('/api/export/stock.csv', auth.requireOwner, (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="sunday-stock-list.csv"');
   res.send(dbApi.stockCsv(db));
 });
 
-app.get('/api/export/submissions/:id.csv', (req, res) => {
+app.get('/api/export/submissions/:id.csv', auth.requireOwner, (req, res) => {
   const csv = dbApi.submissionCsv(db, Number(req.params.id));
   if (!csv) return res.status(404).json({ error: 'Submission not found' });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -203,7 +230,7 @@ app.get('/api/export/submissions/:id.csv', (req, res) => {
   res.send(csv);
 });
 
-app.get('/api/export/submissions/:id.txt', (req, res) => {
+app.get('/api/export/submissions/:id.txt', auth.requireOwner, (req, res) => {
   const submission = dbApi.getSubmission(db, Number(req.params.id));
   if (!submission) return res.status(404).json({ error: 'Submission not found' });
   const supplier = req.query.supplier ? String(req.query.supplier) : '';
@@ -221,6 +248,11 @@ if (require.main === module) {
     console.log(`Sunday Stock Check running on http://${HOST}:${PORT}`);
     console.log(`Catalog: ${cat.items.length} items, ${cat.units.length} units, ${cat.suppliers.length} suppliers`);
     console.log(`Database: ${dbApi.dbPath()}`);
+    if (auth.pinConfigured()) {
+      console.log('Owner PIN: configured (History and Setup are locked)');
+    } else {
+      console.log('Owner PIN: OWNER_PIN is not set; History and Setup stay locked');
+    }
   });
 }
 
