@@ -350,6 +350,16 @@ function updateStatus(db, id, status) {
   return getSubmission(db, id);
 }
 
+function deleteSubmission(db, id) {
+  const result = db.prepare('DELETE FROM submissions WHERE id = ?').run(id);
+  if (!result.changes) {
+    const err = new Error('Submission not found');
+    err.status = 404;
+    throw err;
+  }
+  return { ok: true };
+}
+
 function nextSort(db, table) {
   const row = db.prepare(`SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM ${table}`).get();
   return row.n;
@@ -663,6 +673,7 @@ module.exports = {
   latestStamp,
   createSubmission,
   updateStatus,
+  deleteSubmission,
   createItem,
   updateItem,
   deleteItem,

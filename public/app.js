@@ -15,7 +15,10 @@
     expanded: {},
     done: null,
     editingItem: null,
-    pollTimer: null
+    pollTimer: null,
+    ownerUnlocked: false,
+    ownerConfigured: false,
+    pendingTab: null
   };
 
   function today() {
@@ -70,11 +73,19 @@
 
   async function api(path, options) {
     const res = await fetch(path, {
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', ...(options && options.headers) },
       ...options
     });
     const type = res.headers.get('content-type') || '';
     const body = type.includes('application/json') ? await res.json() : await res.text();
+    if (res.status === 401 && path !== '/api/owner/unlock') {
+      state.ownerUnlocked = false;
+      state.live = { submissions: [] };
+      state.submissions = [];
+      renderLiveBanner();
+      renderLockButton();
+    }
     if (!res.ok) throw new Error((body && body.error) || `Request failed (${res.status})`);
     return body;
   }
@@ -189,9 +200,40 @@
     a.remove();
   }
 
+  function csvEscape(value) {
+    const text = value === null || value === undefined ? '' : String(value);
+    if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+    return text;
+  }
+
+  function submissionCsv(submission) {
+    const headers = ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note'];
+    const rows = (submission.lines || []).map((line) => {
+      const lineCost = Number(line.toBuy) > 0 && line.unitCost != null ? Number(line.toBuy) * Number(line.unitCost) : '';
+      return [
+        submission.checkDate, submission.submittedAt, submission.staffName, submission.status,
+        line.supplierName, line.supplierNote, line.itemName, line.unit,
+        line.inStock ?? '', line.toBuy ?? '', line.endDate || '', line.unitCost ?? '', lineCost, line.itemNote
+      ];
+    });
+    return `\uFEFF${[headers, ...rows].map((row) => row.map(csvEscape).join(',')).join('\r\n')}\r\n`;
+  }
+
+  function downloadText(filename, text, type) {
+    const blob = new Blob([text], { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   function renderLiveBanner() {
     const banner = $('#liveBanner');
-    const rows = (state.live.submissions || []).slice(0, 3);
+    const rows = state.ownerUnlocked ? (state.live.submissions || []).slice(0, 3) : [];
     if (!rows.length) {
       banner.hidden = true;
       banner.innerHTML = '';
@@ -475,6 +517,36 @@
     `;
   }
 
+  function pinModalHtml() {
+    if (!state.ownerConfigured) {
+      return `
+        <div class="sheet pin-sheet">
+          <h2>Owner PIN required</h2>
+          <p class="mu">History and Setup stay locked until <code>OWNER_PIN</code> is set on the server.</p>
+          <div class="row-actions">
+            <button class="btn ghost" data-a="close-modal">Back to Check</button>
+          </div>
+        </div>
+      `;
+    }
+    return `
+      <div class="sheet pin-sheet">
+        <h2>Owner PIN</h2>
+        <p class="mu">History and Setup are locked. Enter the owner PIN to continue.</p>
+        <form id="pinForm">
+          <label>PIN
+            <input class="pin-input" id="ownerPin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="go" aria-label="Owner PIN">
+          </label>
+          <p id="pinError" class="pin-error" hidden></p>
+          <div class="row-actions">
+            <button class="btn" type="submit">Unlock</button>
+            <button class="btn ghost" type="button" data-a="close-modal">Cancel</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
   function reviewModalHtml() {
     const checked = checkedItems();
     const buys = buyItems();
@@ -533,13 +605,23 @@
     }
   }
 
+  function renderLockButton() {
+    const btn = $('#lockBtn');
+    if (btn) btn.hidden = !state.ownerUnlocked;
+  }
+
   function render() {
     $$('#tabs button').forEach((btn) => btn.classList.toggle('on', btn.dataset.tab === state.tab));
+    renderLockButton();
     renderLiveBanner();
     const main = $('#main');
-    const keepOpen = state.tab === 'history' ? openHistoryIds() : [];
+    const keepOpen = state.tab === 'history' && state.ownerUnlocked ? openHistoryIds() : [];
     if (state.tab === 'check') main.innerHTML = renderCheck();
-    else if (state.tab === 'history') main.innerHTML = renderHistory();
+    else if (!state.ownerUnlocked) {
+      state.tab = 'check';
+      $$('#tabs button').forEach((btn) => btn.classList.toggle('on', btn.dataset.tab === 'check'));
+      main.innerHTML = renderCheck();
+    } else if (state.tab === 'history') main.innerHTML = renderHistory();
     else main.innerHTML = renderSetup();
     const showBar = state.tab === 'check' && !state.done;
     $('#checkBar').hidden = !showBar;
@@ -567,6 +649,7 @@
     modal.hidden = true;
     modal.innerHTML = '';
     state.editingItem = null;
+    state.pendingTab = null;
   }
 
   async function refreshCatalog() {
@@ -586,7 +669,22 @@
     }
   }
 
+  async function refreshOwnerStatus() {
+    const status = await api('/api/owner/status');
+    state.ownerConfigured = !!status.configured;
+    state.ownerUnlocked = !!status.unlocked;
+    if (!state.ownerUnlocked) {
+      state.live = { submissions: [] };
+      state.submissions = [];
+    }
+  }
+
   async function refreshLive() {
+    if (!state.ownerUnlocked) {
+      state.live = { submissions: [] };
+      renderLiveBanner();
+      return;
+    }
     state.live = await api('/api/live');
     renderLiveBanner();
     if (state.tab === 'history') {
@@ -595,6 +693,64 @@
       state.submissions = data.submissions;
       if (JSON.stringify(state.submissions) !== before) render();
     }
+  }
+
+  function openPinModal(tab) {
+    state.pendingTab = tab;
+    openModal(pinModalHtml());
+    $('#ownerPin')?.focus();
+  }
+
+  async function openOwnerTab(tab) {
+    state.tab = tab;
+    if (tab === 'history') {
+      const data = await api('/api/submissions');
+      state.submissions = data.submissions;
+    }
+    if (tab === 'setup') await refreshCatalog();
+    render();
+  }
+
+  async function unlockOwner(pin) {
+    const errorEl = $('#pinError');
+    try {
+      await api('/api/owner/unlock', {
+        method: 'POST',
+        body: JSON.stringify({ pin })
+      });
+      state.ownerUnlocked = true;
+      const next = state.pendingTab || 'history';
+      closeModal();
+      await refreshLive();
+      await openOwnerTab(next);
+      toast('Owner unlocked');
+    } catch (err) {
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = err.message || 'Wrong PIN';
+      } else {
+        toast(err.message);
+      }
+      const input = $('#ownerPin');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+    }
+  }
+
+  async function lockOwner() {
+    try {
+      await api('/api/owner/lock', { method: 'POST', body: '{}' });
+    } catch (e) {}
+    state.ownerUnlocked = false;
+    state.live = { submissions: [] };
+    state.submissions = [];
+    state.pendingTab = null;
+    state.tab = 'check';
+    closeModal();
+    render();
+    toast('History and Setup locked');
   }
 
   async function loadHistoryDetail(id, body) {
@@ -672,6 +828,11 @@
       saveDraft();
       return;
     }
+    if (t.id === 'ownerPin') {
+      const errorEl = $('#pinError');
+      if (errorEl) errorEl.hidden = true;
+      return;
+    }
     if (t.dataset.item && t.dataset.f) {
       const id = t.dataset.item;
       const line = state.draft.lines[id] || (state.draft.lines[id] = { inStock: '', toBuy: '', endDate: '', unitCost: '', itemNote: '' });
@@ -693,13 +854,28 @@
   document.addEventListener('click', async (event) => {
     const tabBtn = event.target.closest('[data-tab]');
     if (tabBtn) {
-      state.tab = tabBtn.dataset.tab;
-      if (state.tab === 'history') {
-        const data = await api('/api/submissions');
-        state.submissions = data.submissions;
+      const next = tabBtn.dataset.tab;
+      if ((next === 'history' || next === 'setup') && !state.ownerUnlocked) {
+        openPinModal(next);
+        return;
       }
-      if (state.tab === 'setup' || state.tab === 'check') await refreshCatalog();
-      render();
+      if (next === 'check') {
+        state.tab = 'check';
+        await refreshCatalog();
+        render();
+        return;
+      }
+      try {
+        await openOwnerTab(next);
+      } catch (err) {
+        toast(err.message);
+        if (!state.ownerUnlocked) openPinModal(next);
+      }
+      return;
+    }
+
+    if (event.target.id === 'lockBtn') {
+      await lockOwner();
       return;
     }
 
@@ -732,10 +908,16 @@
 
     const openHistory = event.target.closest('[data-open-history]');
     if (openHistory) {
-      state.tab = 'history';
-      const data = await api('/api/submissions');
-      state.submissions = data.submissions;
-      render();
+      if (!state.ownerUnlocked) {
+        openPinModal('history');
+        return;
+      }
+      try {
+        await openOwnerTab('history');
+      } catch (err) {
+        toast(err.message);
+        return;
+      }
       const details = document.querySelector(`details[data-hist="${openHistory.dataset.openHistory}"]`);
       if (details) {
         details.open = true;
@@ -752,7 +934,9 @@
       if (a === 'close-modal') closeModal();
       if (a === 'confirm-submit') await submitCheck();
       if (a === 'copy-done' && state.done) await copyText(shoppingText(state.done));
-      if (a === 'export-done' && state.done) download(`/api/export/submissions/${state.done.id}.csv`);
+      if (a === 'export-done' && state.done) {
+        downloadText(`sunday-stock-check-${state.done.id}.csv`, submissionCsv(state.done), 'text/csv;charset=utf-8');
+      }
       if (a === 'new-check') {
         state.done = null;
         await refreshCatalog();
@@ -921,17 +1105,17 @@
     try {
       const source = new EventSource('/api/events');
       source.addEventListener('hello', (event) => {
+        if (!state.ownerUnlocked) {
+          state.live = { submissions: [] };
+          renderLiveBanner();
+          return;
+        }
         state.live = JSON.parse(event.data);
         renderLiveBanner();
       });
-      const onLive = async (event) => {
-        state.live = JSON.parse(event.data);
-        renderLiveBanner();
-        if (state.tab === 'history') {
-          const data = await api('/api/submissions');
-          state.submissions = data.submissions;
-          render();
-        }
+      const onLive = async () => {
+        if (!state.ownerUnlocked) return;
+        await refreshLive();
       };
       source.addEventListener('submission', onLive);
       source.addEventListener('status', onLive);
@@ -946,11 +1130,26 @@
     });
   }
 
+  document.addEventListener('submit', async (event) => {
+    if (event.target.id !== 'pinForm') return;
+    event.preventDefault();
+    const pin = ($('#ownerPin') && $('#ownerPin').value) || '';
+    if (!pin) {
+      const errorEl = $('#pinError');
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = 'Enter the owner PIN';
+      }
+      return;
+    }
+    await unlockOwner(pin);
+  });
+
   (async function init() {
     try {
+      await refreshOwnerStatus();
       await refreshCatalog();
-      const live = await api('/api/live');
-      state.live = live;
+      if (state.ownerUnlocked) await refreshLive();
       render();
       startLive();
     } catch (err) {

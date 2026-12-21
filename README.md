@@ -4,16 +4,32 @@ Mobile-first weekly stock check for Howard's restaurant. Staff fill the Sunday c
 
 ## What it does
 
-- **Check** — 93 inventory items grouped by supplier, with each supplier's cut-off / order note. Staff enter In Stock, To Buy, optional expiry, unit cost, and item note, then confirm and submit.
-- **History** — newest submissions first, with staff name, buy count, estimated cost, and New / Reviewed / Ordered status. Expand a check to copy a supplier order or export CSV.
-- **Setup** — add, edit, and delete items; manage suppliers and cut-off notes; manage units; export the full stock list.
+- **Check** — 93 inventory items grouped by supplier, with each supplier's cut-off / order note. Staff enter In Stock, To Buy, optional expiry, unit cost, and item note, then confirm and submit. No PIN is required.
+- **History** — newest submissions first, with staff name, buy count, estimated cost, and New / Reviewed / Ordered status. Expand a check to copy a supplier order or export CSV. Owner PIN required.
+- **Setup** — add, edit, and delete items; manage suppliers and cut-off notes; manage units; export the full stock list. Owner PIN required.
 
-The first start seeds SQLite with all 93 items, 19 units, and 15 supplier notes from Howard's previous stock list. There is no login wall.
+The first start seeds SQLite with all 93 items, 19 units, and 15 supplier notes from Howard's previous stock list.
+
+## Owner PIN
+
+History, Setup, and the API routes behind them stay locked until the owner unlocks with a PIN.
+
+Set `OWNER_PIN` on the server. Do not put the real PIN in source code or send it to the browser.
+
+```bash
+export OWNER_PIN='choose-a-pin'
+npm start
+```
+
+If `OWNER_PIN` is missing, History and Setup fail closed: those tabs stay locked and owner API routes return `401`. Check and submitting a stock count still work.
+
+On a shared phone or tablet, tap **Lock** after reviewing History or Setup so the next person only sees Check.
 
 ## Run
 
 ```bash
 npm install
+export OWNER_PIN='choose-a-pin'
 npm start
 ```
 
@@ -25,4 +41,4 @@ npm test
 
 ## Live sharing
 
-Phones and Howard's computer talk to the same REST API. Submissions are stored in SQLite. The Latest Submissions banner and History tab refresh from `/api/live`, server-sent events, and a short poll so a new check shows up without a manual reload.
+Phones and Howard's computer talk to the same REST API. Submissions are stored in SQLite. After the owner unlocks, the Latest Submissions banner and History tab refresh from `/api/live`, server-sent events, and a short poll so a new check shows up without a manual reload. While locked, the app does not fetch or show submission history.

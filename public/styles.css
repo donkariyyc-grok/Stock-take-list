@@ -70,6 +70,30 @@ p { margin: 0 0 8px; }
   color: var(--act);
   border-color: var(--ac);
 }
+.lock-btn {
+  display: block;
+  margin: 8px 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--mu);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 2px;
+  min-height: 32px;
+}
+.pin-sheet .pin-input {
+  letter-spacing: 0.35em;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 750;
+}
+.pin-error {
+  margin: 8px 0 0;
+  color: var(--red);
+  font-size: 14px;
+  font-weight: 700;
+}
 
 .card {
   background: var(--card);
