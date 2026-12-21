@@ -205,6 +205,20 @@ label { display: block; font-size: 12px; color: var(--mu); font-weight: 650; }
   border-radius: 6px;
   padding: 1px 7px;
 }
+.item-meta {
+  margin-top: 2px;
+  color: var(--mu);
+  font-size: 13px;
+  font-weight: 650;
+}
+.sku {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ac);
+  letter-spacing: 0.02em;
+}
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .grid3 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .more-toggle {

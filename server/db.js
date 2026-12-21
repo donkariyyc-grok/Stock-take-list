@@ -19,7 +19,18 @@ function openDatabase() {
   db.exec('PRAGMA busy_timeout = 5000');
   migrate(db);
   seedIfEmpty(db);
+  applyJfcCatalog(db);
   return db;
+}
+
+function columnNames(db, table) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().map((col) => col.name);
+}
+
+function ensureColumn(db, table, column, definition) {
+  if (!columnNames(db, table).includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
 }
 
 function migrate(db) {
@@ -44,6 +55,7 @@ function migrate(db) {
       supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
       unit TEXT NOT NULL,
       unit_cost REAL,
+      sku TEXT NOT NULL DEFAULT '',
       target_level REAL,
       default_note TEXT NOT NULL DEFAULT '',
       sort_order INTEGER NOT NULL DEFAULT 0,
@@ -71,6 +83,7 @@ function migrate(db) {
       supplier_name TEXT NOT NULL DEFAULT '',
       supplier_note TEXT NOT NULL DEFAULT '',
       unit TEXT NOT NULL DEFAULT '',
+      sku TEXT NOT NULL DEFAULT '',
       in_stock REAL,
       to_buy REAL,
       end_date TEXT,
@@ -89,6 +102,9 @@ function migrate(db) {
     CREATE INDEX IF NOT EXISTS idx_submissions_submitted ON submissions(submitted_at DESC);
     CREATE INDEX IF NOT EXISTS idx_lines_submission ON submission_lines(submission_id);
   `);
+
+  ensureColumn(db, 'items', 'sku', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'submission_lines', 'sku', "TEXT NOT NULL DEFAULT ''");
 }
 
 function loadSeed() {
@@ -108,8 +124,8 @@ function seedIfEmpty(db) {
   const insertUnit = db.prepare('INSERT INTO units (name, sort_order) VALUES (?, ?)');
   const insertSupplier = db.prepare('INSERT INTO suppliers (name, note, sort_order) VALUES (?, ?, ?)');
   const insertItem = db.prepare(`
-    INSERT INTO items (name, category, supplier_id, unit, unit_cost, target_level, default_note, sort_order, active)
-    VALUES (?, ?, ?, ?, NULL, NULL, '', ?, 1)
+    INSERT INTO items (name, category, supplier_id, unit, unit_cost, sku, target_level, default_note, sort_order, active)
+    VALUES (?, ?, ?, ?, ?, ?, NULL, '', ?, 1)
   `);
 
   db.exec('BEGIN');
@@ -146,12 +162,15 @@ function seedIfEmpty(db) {
         item.category || '',
         supplierName ? supplierIds[supplierName] : null,
         item.unit,
+        numOrNull(item.unitCost),
+        String(item.sku || '').trim(),
         i
       );
     });
 
     db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('seeded_at', new Date().toISOString());
     db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('seed_source', seed.source || '');
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('jfc_catalog_v1', new Date().toISOString());
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -166,6 +185,45 @@ function seedIfEmpty(db) {
   };
 }
 
+function applyJfcCatalog(db) {
+  const applied = db.prepare('SELECT value FROM meta WHERE key = ?').get('jfc_catalog_v1');
+  if (applied) return { applied: false };
+
+  const seed = loadSeed();
+  const jfc = db.prepare("SELECT id FROM suppliers WHERE name = 'JFC'").get();
+  const findItem = db.prepare(`
+    SELECT id FROM items
+    WHERE name = ? AND supplier_id = ? AND active = 1
+  `);
+  const updateItem = db.prepare(`
+    UPDATE items SET sku = ?, unit_cost = ?, unit = ?
+    WHERE id = ?
+  `);
+
+  db.exec('BEGIN');
+  try {
+    if (jfc) {
+      for (const item of seed.items) {
+        if ((item.supplier || '').trim() !== 'JFC') continue;
+        const sku = String(item.sku || '').trim();
+        if (!sku) continue;
+        const row = findItem.get(item.name, jfc.id);
+        if (!row) continue;
+        updateItem.run(sku, numOrNull(item.unitCost), item.unit, row.id);
+      }
+    }
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+      'jfc_catalog_v1',
+      new Date().toISOString()
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { applied: true };
+}
+
 function catalog(db) {
   const units = db.prepare('SELECT id, name, sort_order AS sortOrder FROM units ORDER BY sort_order, name').all();
   const suppliers = db.prepare(`
@@ -176,7 +234,7 @@ function catalog(db) {
   `).all();
   const items = db.prepare(`
     SELECT i.id, i.name, i.category, i.supplier_id AS supplierId, i.unit,
-           i.unit_cost AS unitCost, i.target_level AS targetLevel,
+           i.unit_cost AS unitCost, i.sku, i.target_level AS targetLevel,
            i.default_note AS defaultNote, i.sort_order AS sortOrder,
            COALESCE(s.name, '') AS supplier, COALESCE(s.note, '') AS supplierNote
     FROM items i
@@ -207,7 +265,7 @@ function getSubmission(db, id) {
   if (!submission) return null;
   const lines = db.prepare(`
     SELECT id, item_id AS itemId, item_name AS itemName, category, supplier_name AS supplierName,
-           supplier_note AS supplierNote, unit, in_stock AS inStock, to_buy AS toBuy,
+           supplier_note AS supplierNote, unit, sku, in_stock AS inStock, to_buy AS toBuy,
            end_date AS endDate, unit_cost AS unitCost, item_note AS itemNote,
            target_level AS targetLevel, sort_order AS sortOrder
     FROM submission_lines
@@ -278,6 +336,7 @@ function createSubmission(db, payload) {
       supplierName: item.supplier || '',
       supplierNote: item.supplierNote || '',
       unit: item.unit,
+      sku: item.sku || '',
       inStock,
       toBuy: toBuy === null ? 0 : toBuy,
       endDate,
@@ -316,14 +375,14 @@ function createSubmission(db, payload) {
     const submissionId = Number(result.lastInsertRowid);
     const insertLine = db.prepare(`
       INSERT INTO submission_lines (
-        submission_id, item_id, item_name, category, supplier_name, supplier_note, unit,
+        submission_id, item_id, item_name, category, supplier_name, supplier_note, unit, sku,
         in_stock, to_buy, end_date, unit_cost, item_note, target_level, sort_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const line of lines) {
       insertLine.run(
         submissionId, line.itemId, line.itemName, line.category, line.supplierName, line.supplierNote,
-        line.unit, line.inStock, line.toBuy, line.endDate, line.unitCost, line.itemNote,
+        line.unit, line.sku, line.inStock, line.toBuy, line.endDate, line.unitCost, line.itemNote,
         line.targetLevel, line.sortOrder
       );
     }
@@ -381,14 +440,15 @@ function createItem(db, payload) {
   ensureUnit(db, unit);
   const supplierId = resolveSupplierId(db, payload);
   const result = db.prepare(`
-    INSERT INTO items (name, category, supplier_id, unit, unit_cost, target_level, default_note, sort_order, active)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+    INSERT INTO items (name, category, supplier_id, unit, unit_cost, sku, target_level, default_note, sort_order, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `).run(
     name,
     String(payload.category || '').trim(),
     supplierId,
     unit,
     numOrNull(payload.unitCost),
+    String(payload.sku || '').trim(),
     numOrNull(payload.targetLevel),
     String(payload.defaultNote || '').trim(),
     nextSort(db, 'items')
@@ -415,7 +475,7 @@ function updateItem(db, id, payload) {
     ? resolveSupplierId(db, payload)
     : existing.supplier_id;
   db.prepare(`
-    UPDATE items SET name = ?, category = ?, supplier_id = ?, unit = ?, unit_cost = ?, target_level = ?, default_note = ?
+    UPDATE items SET name = ?, category = ?, supplier_id = ?, unit = ?, unit_cost = ?, sku = ?, target_level = ?, default_note = ?
     WHERE id = ?
   `).run(
     name,
@@ -423,6 +483,7 @@ function updateItem(db, id, payload) {
     supplierId,
     unit,
     payload.unitCost !== undefined ? numOrNull(payload.unitCost) : existing.unit_cost,
+    payload.sku !== undefined ? String(payload.sku).trim() : (existing.sku || ''),
     payload.targetLevel !== undefined ? numOrNull(payload.targetLevel) : existing.target_level,
     payload.defaultNote !== undefined ? String(payload.defaultNote).trim() : existing.default_note,
     id
@@ -609,9 +670,9 @@ function toCsv(headers, rows) {
 function stockCsv(db) {
   const { items } = catalog(db);
   return toCsv(
-    ['Name', 'Category', 'Supplier', 'Supplier Note', 'Unit', 'Unit Cost', 'Target Level', 'Default Note'],
+    ['Name', 'Category', 'Supplier', 'Supplier Note', 'Unit Number', 'Unit', 'Unit Cost', 'Target Level', 'Default Note'],
     items.map((item) => [
-      item.name, item.category, item.supplier, item.supplierNote, item.unit,
+      item.name, item.category, item.supplier, item.supplierNote, item.sku || '', item.unit,
       item.unitCost ?? '', item.targetLevel ?? '', item.defaultNote
     ])
   );
@@ -621,12 +682,12 @@ function submissionCsv(db, id) {
   const submission = getSubmission(db, id);
   if (!submission) return null;
   return toCsv(
-    ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note'],
+    ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit Number', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note'],
     submission.lines.map((line) => {
       const lineCost = line.toBuy > 0 && line.unitCost != null ? line.toBuy * line.unitCost : '';
       return [
         submission.checkDate, submission.submittedAt, submission.staffName, submission.status,
-        line.supplierName, line.supplierNote, line.itemName, line.unit,
+        line.supplierName, line.supplierNote, line.itemName, line.sku || '', line.unit,
         line.inStock ?? '', line.toBuy ?? '', line.endDate || '', line.unitCost ?? '', lineCost, line.itemNote
       ];
     })
@@ -654,7 +715,8 @@ function shoppingListText(submission, supplierName) {
     const note = rows[0].supplierNote || (submission.notes && submission.notes[supplier]) || '';
     parts.push(note ? `${supplier} — ${note}` : supplier);
     for (const row of rows) {
-      const bits = [`- ${row.itemName}: buy ${row.toBuy} ${row.unit}`];
+      const skuBit = row.sku ? ` (${row.sku})` : '';
+      const bits = [`- ${row.itemName}${skuBit}: buy ${row.toBuy} ${row.unit}`];
       if (row.inStock !== null && row.inStock !== undefined) bits.push(`(in stock ${row.inStock})`);
       if (row.itemNote) bits.push(`— ${row.itemNote}`);
       parts.push(bits.join(' '));

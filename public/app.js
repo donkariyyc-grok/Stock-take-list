@@ -147,7 +147,7 @@
     return state.catalog.items.filter((item) => {
       if (state.supplierFilter !== 'all' && (item.supplier || 'No supplier') !== state.supplierFilter) return false;
       if (!q) return true;
-      return [item.name, item.supplier, item.category, item.unit].join(' ').toLowerCase().includes(q);
+      return [item.name, item.supplier, item.category, item.unit, item.sku].join(' ').toLowerCase().includes(q);
     });
   }
 
@@ -166,7 +166,7 @@
       const note = rows[0].supplierNote || (submission.notes && submission.notes[supplier]) || '';
       parts.push(note ? `${supplier} — ${note}` : supplier);
       for (const row of rows) {
-        let line = `- ${row.itemName}: buy ${row.toBuy} ${row.unit}`;
+        let line = `- ${row.itemName}${row.sku ? ` (${row.sku})` : ''}: buy ${row.toBuy} ${row.unit}`;
         if (row.inStock !== null && row.inStock !== undefined && row.inStock !== '') line += ` (in stock ${row.inStock})`;
         if (row.itemNote) line += ` — ${row.itemNote}`;
         parts.push(line);
@@ -207,12 +207,12 @@
   }
 
   function submissionCsv(submission) {
-    const headers = ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note'];
+    const headers = ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit Number', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note'];
     const rows = (submission.lines || []).map((line) => {
       const lineCost = Number(line.toBuy) > 0 && line.unitCost != null ? Number(line.toBuy) * Number(line.unitCost) : '';
       return [
         submission.checkDate, submission.submittedAt, submission.staffName, submission.status,
-        line.supplierName, line.supplierNote, line.itemName, line.unit,
+        line.supplierName, line.supplierNote, line.itemName, line.sku || '', line.unit,
         line.inStock ?? '', line.toBuy ?? '', line.endDate || '', line.unitCost ?? '', lineCost, line.itemNote
       ];
     });
@@ -294,6 +294,13 @@
     `;
   }
 
+  function itemMeta(item) {
+    const bits = [];
+    if (item.sku) bits.push(esc(item.sku));
+    if (item.unitCost != null && item.unitCost !== '') bits.push(`${money(item.unitCost)} / ${esc(item.unit)}`);
+    return bits.length ? `<div class="item-meta">${bits.join(' · ')}</div>` : '';
+  }
+
   function itemCard(item) {
     const line = lineOf(item);
     const buy = num(line.toBuy) || 0;
@@ -304,6 +311,7 @@
         <div class="item-head">
           <div>
             <div class="nm">${esc(item.name)}<span class="unit">${esc(item.unit)}</span></div>
+            ${itemMeta(item)}
             ${item.category ? `<div class="mu small">${esc(item.category)}</div>` : ''}
             ${item.targetLevel != null ? `<div class="mu small">Target ${esc(item.targetLevel)} ${esc(item.unit)}</div>` : ''}
           </div>
@@ -349,7 +357,7 @@
       <div class="card">
         ${rows.map((row) => `
           <div class="buy-line">
-            <strong>${esc(row.itemName)}</strong> · buy ${esc(row.toBuy)} ${esc(row.unit)}
+            <strong>${esc(row.itemName)}</strong>${row.sku ? ` <span class="sku">${esc(row.sku)}</span>` : ''} · buy ${esc(row.toBuy)} ${esc(row.unit)}
             <div class="mu small">In stock ${esc(row.inStock ?? '—')}${row.endDate ? ` · ends ${esc(row.endDate)}` : ''}${row.unitCost != null ? ` · ${money(row.unitCost)} / ${esc(row.unit)}` : ''}</div>
             ${row.itemNote ? `<div class="small">${esc(row.itemNote)}</div>` : ''}
           </div>
@@ -409,7 +417,7 @@
       <div class="card">
         ${rows.map((row) => `
           <div class="buy-line">
-            <strong>${esc(row.itemName)}</strong> <span class="unit">${esc(row.unit)}</span>
+            <strong>${esc(row.itemName)}</strong> <span class="unit">${esc(row.unit)}</span>${row.sku ? ` <span class="sku">${esc(row.sku)}</span>` : ''}
             <div class="mu small">In stock ${esc(row.inStock ?? '—')} · To buy ${esc(row.toBuy ?? '—')}${row.endDate ? ` · ends ${esc(row.endDate)}` : ''}${row.unitCost != null ? ` · ${money(row.unitCost)}` : ''}</div>
             ${row.itemNote ? `<div class="small">${esc(row.itemNote)}</div>` : ''}
           </div>
@@ -422,7 +430,7 @@
     const q = state.setupQuery.trim().toLowerCase();
     const items = state.catalog.items.filter((item) => {
       if (!q) return true;
-      return [item.name, item.supplier, item.category, item.unit].join(' ').toLowerCase().includes(q);
+      return [item.name, item.supplier, item.category, item.unit, item.sku].join(' ').toLowerCase().includes(q);
     });
     return `
       <div class="card">
@@ -440,7 +448,7 @@
         ${items.map((item) => `
           <div class="setup-item">
             <strong>${esc(item.name)}</strong>
-            <div class="mu small">${esc(item.supplier || 'No supplier')} · ${esc(item.unit)}${item.unitCost != null ? ` · ${money(item.unitCost)}` : ''}${item.targetLevel != null ? ` · target ${esc(item.targetLevel)}` : ''}</div>
+            <div class="mu small">${esc(item.supplier || 'No supplier')} · ${esc(item.unit)}${item.sku ? ` · ${esc(item.sku)}` : ''}${item.unitCost != null ? ` · ${money(item.unitCost)}` : ''}${item.targetLevel != null ? ` · target ${esc(item.targetLevel)}` : ''}</div>
             ${item.defaultNote ? `<div class="small">${esc(item.defaultNote)}</div>` : ''}
             <div class="row-actions">
               <button class="btn ghost" data-edit-item="${item.id}">Edit</button>
@@ -483,7 +491,7 @@
   }
 
   function itemFormHtml(item) {
-    const current = item || { name: '', category: '', supplier: '', unit: state.catalog.units[0]?.name || 'pcs', unitCost: '', targetLevel: '', defaultNote: '' };
+    const current = item || { name: '', category: '', supplier: '', unit: state.catalog.units[0]?.name || 'pcs', sku: '', unitCost: '', targetLevel: '', defaultNote: '' };
     return `
       <div class="sheet">
         <h2>${item ? 'Edit item' : 'Add item'}</h2>
@@ -505,7 +513,10 @@
           </label>
         </div>
         <div class="grid2" style="margin-top:8px">
+          <label>Unit number<input id="fSku" value="${esc(current.sku || '')}" placeholder="e.g. J03503" autocomplete="off"></label>
           <label>Default unit cost<input id="fCost" inputmode="decimal" value="${esc(current.unitCost ?? '')}"></label>
+        </div>
+        <div class="grid2" style="margin-top:8px">
           <label>Target level<input id="fTarget" inputmode="decimal" value="${esc(current.targetLevel ?? '')}"></label>
         </div>
         <label style="margin-top:8px">Default note<input id="fNote" value="${esc(current.defaultNote || '')}"></label>
@@ -562,6 +573,7 @@
           supplierName: item.supplier,
           supplierNote: item.supplierNote,
           unit: item.unit,
+          sku: item.sku || '',
           inStock: line.inStock,
           toBuy: line.toBuy,
           endDate: line.endDate,
@@ -1082,6 +1094,7 @@
       category: $('#fCategory').value,
       supplier: $('#fSupplier').value,
       unit: $('#fUnit').value,
+      sku: $('#fSku').value,
       unitCost: $('#fCost').value,
       targetLevel: $('#fTarget').value,
       defaultNote: $('#fNote').value
