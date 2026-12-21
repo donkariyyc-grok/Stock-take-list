@@ -4,11 +4,11 @@ Mobile-first weekly stock check for Howard's restaurant. Staff fill the Sunday c
 
 ## What it does
 
-- **Check** — 93 inventory items grouped by supplier, with each supplier's cut-off / order note. Staff enter In Stock, To Buy, optional expiry, unit cost, and item note, then confirm and submit. No PIN is required.
+- **Check** — 93 inventory items grouped by supplier, with each supplier's cut-off / order note. JFC items show the supplier unit number and CAD unit price. Staff enter In Stock, To Buy, optional expiry, unit cost, and item note, then confirm and submit. No PIN is required.
 - **History** — newest submissions first, with staff name, buy count, estimated cost, and New / Reviewed / Ordered status. Expand a check to copy a supplier order or export CSV. Owner PIN required.
-- **Setup** — add, edit, and delete items; manage suppliers and cut-off notes; manage units; export the full stock list. Owner PIN required.
+- **Setup** — add, edit, and delete items, including unit number and unit cost; manage suppliers and cut-off notes; manage units; export the full stock list. Owner PIN required.
 
-The first start seeds SQLite with all 93 items, 19 units, and 15 supplier notes from Howard's previous stock list.
+The first start seeds SQLite with all 93 items, 19 units, and 15 supplier notes from Howard's previous stock list. Existing databases keep their check history and pick up JFC unit numbers and prices on the next start.
 
 ## Owner PIN
 

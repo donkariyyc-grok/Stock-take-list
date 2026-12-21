@@ -4,12 +4,15 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
 
 const PORT = 3456;
 const CLOSED_PORT = 3457;
+const MIGRATE_PORT = 3458;
 const TEST_PIN = '4321';
 const dbFile = path.join(os.tmpdir(), `sunday-stock-check-test-${Date.now()}.db`);
 const closedDbFile = path.join(os.tmpdir(), `sunday-stock-check-closed-${Date.now()}.db`);
+const migrateDbFile = path.join(os.tmpdir(), `sunday-stock-check-migrate-${Date.now()}.db`);
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -129,6 +132,32 @@ async function main() {
 
     const rice = catalog.items.find((item) => item.name === 'Rice');
     const onions = catalog.items.find((item) => item.name === 'Onions');
+    const udon = catalog.items.find((item) => item.name === 'UDON');
+    const edamame = catalog.items.find((item) => item.name === 'Edamame');
+    const sichimi = catalog.items.find((item) => item.name === 'Sichimi');
+    const chili = catalog.items.find((item) => item.name === 'Chili Oil');
+    const jfcItems = catalog.items.filter((item) => item.supplier === 'JFC');
+    if (jfcItems.length !== 35) throw new Error(`Expected 35 JFC items, got ${jfcItems.length}`);
+    if (!rice || rice.sku !== 'J03503' || rice.unitCost !== 42 || rice.unit !== 'case') {
+      throw new Error('Rice should have JFC unit number J03503 and case price 42');
+    }
+    if (!udon || udon.sku !== 'J04660' || udon.unit !== 'box' || udon.unitCost !== 24) {
+      throw new Error('UDON should keep box unit and use the BOX price');
+    }
+    if (!edamame || edamame.sku !== 'J74000' || edamame.unit !== 'bag' || edamame.unitCost !== 1.6) {
+      throw new Error('Edamame should keep bag unit and use the piece price');
+    }
+    if (!sichimi || sichimi.sku !== 'T02740' || sichimi.unit !== 'bag' || sichimi.unitCost !== 7) {
+      throw new Error('Sichimi should keep bag unit and use the BAG price');
+    }
+    if (!chili || chili.sku || chili.unitCost != null) {
+      throw new Error('Chili Oil should stay without an invented SKU or price');
+    }
+    const pricedJfc = jfcItems.filter((item) => item.sku);
+    if (pricedJfc.length !== 34) throw new Error(`Expected 34 JFC items with unit numbers, got ${pricedJfc.length}`);
+    for (const extra of ['CALPICO CONCENTRATE PAPER PK 12/1L', 'LUX YAKISUSHI NORI HALF (BC) 40/200SHT']) {
+      if (names.includes(extra)) throw new Error(`Extra JFC Buy Again item was added: ${extra}`);
+    }
     const submitted = await json(`${base}/api/submissions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -222,7 +251,7 @@ async function main() {
 
     const csvRes = await fetch(`${base}/api/export/submissions/${submitted.id}.csv`, { headers: { Cookie: unlocked.cookie } });
     const csv = await csvRes.text();
-    if (!csvRes.ok || !csv.includes('Rice') || !csv.includes('Onions') || !csv.includes('Maria')) {
+    if (!csvRes.ok || !csv.includes('Rice') || !csv.includes('Onions') || !csv.includes('Maria') || !csv.includes('J03503')) {
       throw new Error('Submission CSV missing expected rows');
     }
 
@@ -232,6 +261,9 @@ async function main() {
     if (!stockRes.ok || stockLines.length !== 94) {
       throw new Error(`Stock CSV should have 93 items, got ${stockLines.length - 1}`);
     }
+    if (!stockCsv.includes('Unit Number') || !stockCsv.includes('J03503') || !stockCsv.includes('J04660')) {
+      throw new Error('Stock CSV missing JFC unit numbers');
+    }
 
     const live = await json(`${base}/api/live`, { headers: { Cookie: unlocked.cookie } });
     if (!live.submissions.length) throw new Error('Unlocked live banner payload empty');
@@ -239,9 +271,19 @@ async function main() {
     const created = await json(`${base}/api/items`, {
       method: 'POST',
       headers: ownerHeaders,
-      body: JSON.stringify({ name: 'PIN test item', unit: 'kg', category: 'Test' })
+      body: JSON.stringify({ name: 'PIN test item', unit: 'kg', category: 'Test', sku: 'TEST01', unitCost: 3.5 })
     });
-    if (!created.id) throw new Error('Owner could not create an item');
+    if (!created.id || created.sku !== 'TEST01' || created.unitCost !== 3.5) {
+      throw new Error('Owner could not create an item with unit number and cost');
+    }
+    const patched = await json(`${base}/api/items/${created.id}`, {
+      method: 'PATCH',
+      headers: ownerHeaders,
+      body: JSON.stringify({ sku: 'TEST02', unitCost: 4 })
+    });
+    if (patched.sku !== 'TEST02' || patched.unitCost !== 4) {
+      throw new Error('Owner could not edit unit number and cost');
+    }
     await json(`${base}/api/items/${created.id}`, { method: 'DELETE', headers: ownerHeaders });
 
     await json(`${base}/api/owner/lock`, {
@@ -282,8 +324,127 @@ async function main() {
     await expectStatus(`${base}/api/export/stock.csv`, 401);
   });
 
+  writeLegacyDatabase(migrateDbFile);
+  await withServer(MIGRATE_PORT, migrateDbFile, { OWNER_PIN: TEST_PIN }, async () => {
+    const base = `http://127.0.0.1:${MIGRATE_PORT}`;
+    const health = await json(`${base}/api/health`);
+    if (health.items !== 93) throw new Error(`Migrated DB should keep 93 items, got ${health.items}`);
+    const catalog = await json(`${base}/api/catalog`);
+    const rice = catalog.items.find((item) => item.name === 'Rice');
+    const chili = catalog.items.find((item) => item.name === 'Chili Oil');
+    if (!rice || rice.sku !== 'J03503' || rice.unitCost !== 42 || rice.unit !== 'case') {
+      throw new Error('Existing Rice item did not pick up JFC unit number and price');
+    }
+    if (!chili || chili.sku || chili.unitCost != null || chili.unit !== 'bottle') {
+      throw new Error('Existing Chili Oil item was changed unexpectedly');
+    }
+    const unlocked = await request(`${base}/api/owner/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: TEST_PIN })
+    });
+    if (!unlocked.cookie) throw new Error('Could not unlock migrated database');
+    const list = await json(`${base}/api/submissions`, { headers: { Cookie: unlocked.cookie } });
+    if (!list.submissions.length || list.submissions[0].staffName !== 'Aiko') {
+      throw new Error('Existing check history was lost during JFC catalog sync');
+    }
+    const detail = await json(`${base}/api/submissions/${list.submissions[0].id}`, {
+      headers: { Cookie: unlocked.cookie }
+    });
+    if (!detail.lines.some((line) => line.itemName === 'Rice' && Number(line.toBuy) === 2)) {
+      throw new Error('Existing submission lines were lost during migration');
+    }
+  });
+
   console.log('Smoke test passed');
-  console.log('Owner PIN lock, Check submit, unlock, and fail-closed behavior verified');
+  console.log('Owner PIN lock, Check submit, unlock, JFC unit numbers, and fail-closed behavior verified');
+}
+
+function writeLegacyDatabase(file) {
+  cleanupDb(file);
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE units (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE suppliers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      note TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '',
+      supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+      unit TEXT NOT NULL,
+      unit_cost REAL,
+      target_level REAL,
+      default_note TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_name TEXT NOT NULL,
+      check_date TEXT NOT NULL,
+      submitted_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'New',
+      items_checked INTEGER NOT NULL DEFAULT 0,
+      items_to_buy INTEGER NOT NULL DEFAULT 0,
+      estimated_cost REAL,
+      notes_snapshot TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE submission_lines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+      item_id INTEGER,
+      item_name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '',
+      supplier_name TEXT NOT NULL DEFAULT '',
+      supplier_note TEXT NOT NULL DEFAULT '',
+      unit TEXT NOT NULL DEFAULT '',
+      in_stock REAL,
+      to_buy REAL,
+      end_date TEXT,
+      unit_cost REAL,
+      item_note TEXT NOT NULL DEFAULT '',
+      target_level REAL,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+  db.prepare('INSERT INTO units (name, sort_order) VALUES (?, ?)').run('case', 0);
+  db.prepare('INSERT INTO units (name, sort_order) VALUES (?, ?)').run('bag', 1);
+  db.prepare('INSERT INTO units (name, sort_order) VALUES (?, ?)').run('bottle', 2);
+  db.prepare('INSERT INTO suppliers (name, note, sort_order) VALUES (?, ?, ?)').run('JFC', 'Previous Day 11am cut off, Every Monday order', 0);
+  const seed = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'server', 'seed.json'), 'utf8'));
+  const insertItem = db.prepare(`
+    INSERT INTO items (name, category, supplier_id, unit, unit_cost, target_level, default_note, sort_order, active)
+    VALUES (?, ?, ?, ?, NULL, NULL, '', ?, 1)
+  `);
+  seed.items.forEach((item, i) => {
+    const supplierId = item.supplier === 'JFC' ? 1 : null;
+    const unit = item.name === 'Rice' ? 'bag' : item.unit;
+    insertItem.run(item.name, item.category || '', supplierId, unit, i);
+  });
+  db.prepare(`
+    INSERT INTO submissions (staff_name, check_date, submitted_at, status, items_checked, items_to_buy, estimated_cost, notes_snapshot)
+    VALUES ('Aiko', '2026-12-13', '2026-12-13T18:00:00.000Z', 'Ordered', 1, 1, 56, '{}')
+  `).run();
+  db.prepare(`
+    INSERT INTO submission_lines (
+      submission_id, item_id, item_name, category, supplier_name, supplier_note, unit,
+      in_stock, to_buy, end_date, unit_cost, item_note, target_level, sort_order
+    ) VALUES (1, 1, 'Rice', '', 'JFC', 'Previous Day 11am cut off, Every Monday order', 'bag', 1, 2, NULL, 28, '', NULL, 0)
+  `).run();
+  db.close();
 }
 
 main().catch((err) => {
