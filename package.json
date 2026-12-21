@@ -1,0 +1,17 @@
+{
+  "name": "sunday-stock-check",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile-first Sunday stock check for Howard's restaurant staff, with live shared submissions.",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node scripts/smoke-test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
