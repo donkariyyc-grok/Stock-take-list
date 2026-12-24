@@ -153,6 +153,102 @@ async function main() {
     if (!chili || chili.sku || chili.unitCost != null) {
       throw new Error('Chili Oil should stay without an invented SKU or price');
     }
+
+    const eggs = catalog.items.find((item) => item.name === 'Eggs');
+    const mixGreen = catalog.items.find((item) => item.name === 'Mix Green');
+    const greenOnions = catalog.items.find((item) => item.name === 'Green Onions');
+    const coke = catalog.items.find((item) => item.name === 'Coke');
+    const iceTea = catalog.items.find((item) => item.name === 'Ice Tea');
+    const cranberry = catalog.items.find((item) => item.name === 'Cranberry Juice');
+    const cucumber = catalog.items.find((item) => item.name === 'Cucumber');
+    const crab = catalog.items.find((item) => item.name === 'Crab Stick');
+    const gyu = catalog.items.find((item) => item.name === 'Gyu');
+    const buta = catalog.items.find((item) => item.name === 'Buta');
+    const takoyaki = catalog.items.find((item) => item.name === 'Takoyaki');
+    const pork = catalog.items.find((item) => item.name === 'Pork Lion - Katsu');
+    const konbu = catalog.items.find((item) => item.name === 'Konbu Powder');
+    const ramune = catalog.items.find((item) => item.name === 'Ramune - Melon');
+    const mochi = catalog.items.find((item) => item.name === 'Mochi - Green Tea');
+    const tofu = catalog.items.find((item) => item.name === 'Traditional Tofu - Green');
+    const shrimp = catalog.items.find((item) => item.name === 'White Shrimp 26/30 - Tempura');
+    const oil = catalog.items.find((item) => item.name === 'Cooking oil');
+    const yam = catalog.items.find((item) => item.name === 'Yam');
+    if (!rice || rice.targetLevel !== 2 || rice.defaultNote !== 'Always keep 2') {
+      throw new Error('Rice should keep target 2 from the binder');
+    }
+    if (!udon || udon.targetLevel !== 4 || udon.defaultNote !== 'Always keep 4 box') {
+      throw new Error('UDON should keep target 4 box');
+    }
+    if (!oil || oil.targetLevel !== 7 || !oil.defaultNote.includes('6-7')) {
+      throw new Error('Cooking oil should keep the 6-7 weekly target');
+    }
+    if (!mixGreen || mixGreen.targetLevel !== 20 || !mixGreen.defaultNote.includes('18-22')) {
+      throw new Error('Mix Green should keep the 18-22 weekly range');
+    }
+    if (!greenOnions || greenOnions.targetLevel !== 3 || greenOnions.defaultNote !== 'Always keep 2-3') {
+      throw new Error('Green Onions should keep the 2-3 range as target 3');
+    }
+    if (!coke || coke.targetLevel !== 1 || coke.defaultNote !== 'Order when 1 tray left') {
+      throw new Error('Coke should order when 1 tray left');
+    }
+    if (!iceTea || iceTea.targetLevel !== 0.5 || iceTea.defaultNote !== 'Order when 1/2 tray left') {
+      throw new Error('Ice Tea should order when 1/2 tray left');
+    }
+    if (!cranberry || cranberry.targetLevel !== 0.5 || cranberry.defaultNote !== 'Order when 1/2 left') {
+      throw new Error('Cranberry Juice should order when 1/2 left');
+    }
+    if (!cucumber || cucumber.targetLevel !== 12 || !cucumber.defaultNote.includes('9-12')) {
+      throw new Error('Cucumber should keep the 9-12 weekly range');
+    }
+    if (!gyu || gyu.targetLevel !== 4 || !buta || buta.targetLevel !== 4) {
+      throw new Error('Gyu and Buta should both keep 4 bags');
+    }
+    if (!takoyaki || takoyaki.targetLevel !== 10 || takoyaki.defaultNote !== 'Always keep 10') {
+      throw new Error('Takoyaki should keep target 10');
+    }
+    if (!konbu || konbu.targetLevel !== 4 || !konbu.defaultNote.includes('BC 3 weeks')) {
+      throw new Error('Konbu Powder should keep 4 with the BC advance-order note');
+    }
+    if (!tofu || tofu.targetLevel !== 6 || tofu.defaultNote !== 'Order only when 6 left') {
+      throw new Error('Traditional Tofu should order only when 6 left');
+    }
+    if (!eggs || eggs.targetLevel != null || eggs.defaultNote !== 'need 2 full box / week') {
+      throw new Error('Eggs should keep the box/week note without a mismatched tray target');
+    }
+    if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
+      throw new Error('Ramune should keep the bottle reorder note without a case target');
+    }
+    if (!mochi || mochi.targetLevel != null || mochi.defaultNote !== 'Order only when 1 box left') {
+      throw new Error('Mochi should keep the box reorder note without a case target');
+    }
+    if (!shrimp || shrimp.targetLevel != null || shrimp.defaultNote !== 'Always Keep 1/2 box') {
+      throw new Error('White Shrimp should keep the 1/2 box note without a tray target');
+    }
+    if (!crab || crab.targetLevel != null || crab.defaultNote !== 'Buy a bunch when on sale') {
+      throw new Error('Crab Stick should keep the sale reminder');
+    }
+    if (!pork || pork.targetLevel != null || !pork.defaultNote.toLowerCase().includes('frozen')) {
+      throw new Error('Pork Lion should keep the frozen defrost reminder');
+    }
+    if (!yam || yam.targetLevel != null || yam.defaultNote) {
+      throw new Error('Yam has no binder reorder remark and should stay blank');
+    }
+    const catalogText = JSON.stringify(catalog);
+    if (/403[-.\s]?\d{3}[-.\s]?\d{4}|587[-.\s]?\d{3}[-.\s]?\d{4}/.test(catalogText)) {
+      throw new Error('Catalog must not include private phone numbers from the binder');
+    }
+
+    const appJs = await fetch(`${base}/app.js`).then((res) => res.text());
+    if (!appJs.includes('item.defaultNote') || !appJs.includes('item-rule')) {
+      throw new Error('Check view should display each item defaultNote');
+    }
+    if (!appJs.includes('staffNote') || !appJs.includes('lineChecked')) {
+      throw new Error('Check view should not treat a prefilled defaultNote as a completed check');
+    }
+    const styles = await fetch(`${base}/styles.css`).then((res) => res.text());
+    if (!styles.includes('.item-rule')) {
+      throw new Error('Check view reorder notes need compact muted styling');
+    }
     const pricedJfc = jfcItems.filter((item) => item.sku);
     if (pricedJfc.length !== 34) throw new Error(`Expected 34 JFC items with unit numbers, got ${pricedJfc.length}`);
     for (const extra of ['CALPICO CONCENTRATE PAPER PK 12/1L', 'LUX YAKISUSHI NORI HALF (BC) 40/200SHT']) {
@@ -338,6 +434,21 @@ async function main() {
     if (!chili || chili.sku || chili.unitCost != null || chili.unit !== 'bottle') {
       throw new Error('Existing Chili Oil item was changed unexpectedly');
     }
+    if (rice.targetLevel !== 2 || rice.defaultNote !== 'Always keep 2') {
+      throw new Error('Existing Rice item did not pick up the seeded target level and note');
+    }
+    const eggs = catalog.items.find((item) => item.name === 'Eggs');
+    const ramune = catalog.items.find((item) => item.name === 'Ramune - Original');
+    const udon = catalog.items.find((item) => item.name === 'UDON');
+    if (!eggs || eggs.targetLevel != null || eggs.defaultNote !== 'need 2 full box / week') {
+      throw new Error('Existing Eggs item did not pick up the binder reorder note');
+    }
+    if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
+      throw new Error('Existing Ramune item should keep a null target with the bottle note');
+    }
+    if (!udon || udon.sku !== 'J04660' || udon.unitCost !== 24 || udon.targetLevel !== 4) {
+      throw new Error('Target-level sync overwrote JFC SKU or price');
+    }
     const unlocked = await request(`${base}/api/owner/unlock`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -357,7 +468,7 @@ async function main() {
   });
 
   console.log('Smoke test passed');
-  console.log('Owner PIN lock, Check submit, unlock, JFC unit numbers, and fail-closed behavior verified');
+  console.log('Owner PIN lock, Check submit, unlock, JFC unit numbers, target levels, and fail-closed behavior verified');
 }
 
 function writeLegacyDatabase(file) {

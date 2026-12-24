@@ -100,12 +100,19 @@
     };
   }
 
+  function staffNote(item, line) {
+    const note = String((line && line.itemNote) || '').trim();
+    const fallback = String(item.defaultNote || '').trim();
+    return note && note !== fallback ? note : '';
+  }
+
+  function lineChecked(item, line) {
+    if (!line) return false;
+    return num(line.inStock) !== null || num(line.toBuy) !== null || !!line.endDate || !!staffNote(item, line);
+  }
+
   function checkedItems() {
-    return state.catalog.items.filter((item) => {
-      const line = state.draft.lines[item.id];
-      if (!line) return false;
-      return num(line.inStock) !== null || num(line.toBuy) !== null || line.endDate || line.itemNote;
-    });
+    return state.catalog.items.filter((item) => lineChecked(item, state.draft.lines[item.id]));
   }
 
   function buyItems() {
@@ -305,7 +312,7 @@
     const line = lineOf(item);
     const buy = num(line.toBuy) || 0;
     const checked = num(line.inStock) !== null || num(line.toBuy) !== null;
-    const open = !!state.expanded[item.id] || line.endDate || line.itemNote;
+    const open = !!state.expanded[item.id] || !!line.endDate || !!staffNote(item, line);
     return `
       <article class="item ${checked ? 'done' : ''} ${buy > 0 ? 'buy' : ''} ${open ? 'open' : ''}" data-item="${item.id}">
         <div class="item-head">
@@ -314,6 +321,7 @@
             ${itemMeta(item)}
             ${item.category ? `<div class="mu small">${esc(item.category)}</div>` : ''}
             ${item.targetLevel != null ? `<div class="mu small">Target ${esc(item.targetLevel)} ${esc(item.unit)}</div>` : ''}
+            ${item.defaultNote ? `<div class="mu small item-rule">${esc(item.defaultNote)}</div>` : ''}
           </div>
         </div>
         <div class="grid2">
@@ -855,7 +863,8 @@
       const card = t.closest('.item');
       if (card) {
         const buy = num(line.toBuy) || 0;
-        const checked = num(line.inStock) !== null || num(line.toBuy) !== null;
+        const item = state.catalog.items.find((row) => String(row.id) === String(id));
+        const checked = item ? lineChecked(item, line) : (num(line.inStock) !== null || num(line.toBuy) !== null);
         card.classList.toggle('done', checked);
         card.classList.toggle('buy', buy > 0);
       }

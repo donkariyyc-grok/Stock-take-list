@@ -20,6 +20,7 @@ function openDatabase() {
   migrate(db);
   seedIfEmpty(db);
   applyJfcCatalog(db);
+  applyTargetLevels(db);
   return db;
 }
 
@@ -125,7 +126,7 @@ function seedIfEmpty(db) {
   const insertSupplier = db.prepare('INSERT INTO suppliers (name, note, sort_order) VALUES (?, ?, ?)');
   const insertItem = db.prepare(`
     INSERT INTO items (name, category, supplier_id, unit, unit_cost, sku, target_level, default_note, sort_order, active)
-    VALUES (?, ?, ?, ?, ?, ?, NULL, '', ?, 1)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
 
   db.exec('BEGIN');
@@ -164,6 +165,8 @@ function seedIfEmpty(db) {
         item.unit,
         numOrNull(item.unitCost),
         String(item.sku || '').trim(),
+        numOrNull(item.targetLevel),
+        String(item.defaultNote || '').trim(),
         i
       );
     });
@@ -171,6 +174,7 @@ function seedIfEmpty(db) {
     db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('seeded_at', new Date().toISOString());
     db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('seed_source', seed.source || '');
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('jfc_catalog_v1', new Date().toISOString());
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('target_levels_v1', new Date().toISOString());
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -214,6 +218,43 @@ function applyJfcCatalog(db) {
     }
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
       'jfc_catalog_v1',
+      new Date().toISOString()
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { applied: true };
+}
+
+function applyTargetLevels(db) {
+  const applied = db.prepare('SELECT value FROM meta WHERE key = ?').get('target_levels_v1');
+  if (applied) return { applied: false };
+
+  const seed = loadSeed();
+  const findItem = db.prepare(`
+    SELECT id FROM items
+    WHERE name = ? AND active = 1
+  `);
+  const updateItem = db.prepare(`
+    UPDATE items SET target_level = ?, default_note = ?
+    WHERE id = ?
+  `);
+
+  db.exec('BEGIN');
+  try {
+    for (const item of seed.items) {
+      const row = findItem.get(item.name);
+      if (!row) continue;
+      updateItem.run(
+        numOrNull(item.targetLevel),
+        String(item.defaultNote || '').trim(),
+        row.id
+      );
+    }
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+      'target_levels_v1',
       new Date().toISOString()
     );
     db.exec('COMMIT');
