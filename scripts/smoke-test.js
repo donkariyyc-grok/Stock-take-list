@@ -110,6 +110,28 @@ async function ownerChecks(base, cookie) {
   await expectStatus(`${base}/api/export/stock.csv`, cookie ? 200 : 401, { headers });
 }
 
+function assertItemsHidePrices(items, label) {
+  if (!Array.isArray(items) || !items.length) {
+    throw new Error(`${label} returned no items`);
+  }
+  for (const item of items) {
+    if (item.unitCost != null || item.unitPrice != null) {
+      throw new Error(`${label} leaked a unit price for ${item.name}`);
+    }
+  }
+}
+
+function assertSubmissionHidesPrices(submission, label) {
+  if (submission.estimatedCost != null) {
+    throw new Error(`${label} leaked estimatedCost`);
+  }
+  for (const line of submission.lines || []) {
+    if (line.unitCost != null || line.unitPrice != null || line.lineCost != null) {
+      throw new Error(`${label} leaked a line price for ${line.itemName}`);
+    }
+  }
+}
+
 function parseSignature(header) {
   const parts = {};
   for (const piece of String(header || '').split(',')) {
@@ -205,21 +227,24 @@ async function main() {
     const chili = catalog.items.find((item) => item.name === 'Chili Oil');
     const jfcItems = catalog.items.filter((item) => item.supplier === 'JFC');
     if (jfcItems.length !== 35) throw new Error(`Expected 35 JFC items, got ${jfcItems.length}`);
-    if (!rice || rice.sku !== 'J03503' || rice.unitCost !== 42 || rice.unit !== 'case') {
-      throw new Error('Rice should have JFC unit number J03503 and case price 42');
+    if (!rice || rice.sku !== 'J03503' || rice.unit !== 'case') {
+      throw new Error('Rice should have JFC unit number J03503 and case unit');
     }
-    if (!udon || udon.sku !== 'J04660' || udon.unit !== 'box' || udon.unitCost !== 24) {
-      throw new Error('UDON should keep box unit and use the BOX price');
+    if (!udon || udon.sku !== 'J04660' || udon.unit !== 'box') {
+      throw new Error('UDON should keep box unit');
     }
-    if (!edamame || edamame.sku !== 'J74000' || edamame.unit !== 'bag' || edamame.unitCost !== 1.6) {
-      throw new Error('Edamame should keep bag unit and use the piece price');
+    if (!edamame || edamame.sku !== 'J74000' || edamame.unit !== 'bag') {
+      throw new Error('Edamame should keep bag unit');
     }
-    if (!sichimi || sichimi.sku !== 'T02740' || sichimi.unit !== 'bag' || sichimi.unitCost !== 7) {
-      throw new Error('Sichimi should keep bag unit and use the BAG price');
+    if (!sichimi || sichimi.sku !== 'T02740' || sichimi.unit !== 'bag') {
+      throw new Error('Sichimi should keep bag unit');
     }
     if (!chili || chili.sku || chili.unitCost != null) {
       throw new Error('Chili Oil should stay without an invented SKU or price');
     }
+    assertItemsHidePrices(catalog.items, 'Unauthenticated catalog');
+    const publicItems = await json(`${base}/api/items`);
+    assertItemsHidePrices(publicItems.items, 'Unauthenticated GET /api/items');
 
     const eggs = catalog.items.find((item) => item.name === 'Eggs');
     const mixGreen = catalog.items.find((item) => item.name === 'Mix Green');
@@ -336,6 +361,8 @@ async function main() {
     if (submitted.staffName !== 'Maria' || submitted.itemsToBuy !== 2 || submitted.status !== 'New') {
       throw new Error('Submission summary mismatch');
     }
+    if (!submitted.id) throw new Error('Unauthenticated submission did not return an id');
+    assertSubmissionHidesPrices(submitted, 'Unauthenticated POST /api/submissions');
 
     const liveLocked = await json(`${base}/api/live`);
     if ((liveLocked.submissions || []).length) {
@@ -397,6 +424,29 @@ async function main() {
     const unlockedStatus = await json(`${base}/api/owner/status`, { headers: { Cookie: unlocked.cookie } });
     if (!unlockedStatus.unlocked) throw new Error('Status did not report unlocked session');
 
+    const ownerCatalog = await json(`${base}/api/catalog`, { headers: { Cookie: unlocked.cookie } });
+    const ownerRice = ownerCatalog.items.find((item) => item.name === 'Rice');
+    const ownerUdon = ownerCatalog.items.find((item) => item.name === 'UDON');
+    const ownerEdamame = ownerCatalog.items.find((item) => item.name === 'Edamame');
+    const ownerSichimi = ownerCatalog.items.find((item) => item.name === 'Sichimi');
+    if (!ownerRice || ownerRice.unitCost !== 42) {
+      throw new Error('Owner catalog should include Rice case price 42');
+    }
+    if (!ownerUdon || ownerUdon.unitCost !== 24) {
+      throw new Error('Owner catalog should include UDON BOX price 24');
+    }
+    if (!ownerEdamame || ownerEdamame.unitCost !== 1.6) {
+      throw new Error('Owner catalog should include Edamame piece price 1.6');
+    }
+    if (!ownerSichimi || ownerSichimi.unitCost !== 7) {
+      throw new Error('Owner catalog should include Sichimi BAG price 7');
+    }
+    const ownerItems = await json(`${base}/api/items`, { headers: { Cookie: unlocked.cookie } });
+    const ownerItemsRice = (ownerItems.items || []).find((item) => item.name === 'Rice');
+    if (!ownerItemsRice || ownerItemsRice.unitCost !== 42) {
+      throw new Error('Authenticated owner GET /api/items should return unitPrice values');
+    }
+
     const list = await json(`${base}/api/submissions`, { headers: ownerHeaders });
     if (!list.submissions.length || list.submissions[0].id !== submitted.id) {
       throw new Error('History did not return the new submission first');
@@ -404,6 +454,16 @@ async function main() {
 
     const detail = await json(`${base}/api/submissions/${submitted.id}`, { headers: ownerHeaders });
     if (detail.staffName !== 'Maria') throw new Error('Owner could not view a submission');
+    const storedRice = (detail.lines || []).find((line) => line.itemName === 'Rice');
+    if (!storedRice || storedRice.unitCost !== 28.5) {
+      throw new Error('Stored submission should keep the submitted Rice unit price');
+    }
+    if (detail.estimatedCost !== 57) {
+      throw new Error(`Stored submission estimatedCost should be 57, got ${detail.estimatedCost}`);
+    }
+    if (list.submissions[0].estimatedCost !== 57) {
+      throw new Error('History list should include estimatedCost for the owner');
+    }
 
     const reviewed = await json(`${base}/api/submissions/${submitted.id}`, {
       method: 'PATCH',
@@ -458,6 +518,8 @@ async function main() {
     if (afterLock.unlocked) throw new Error('Lock did not clear the owner session');
     await ownerChecks(base, '');
     await expectStatus(`${base}/api/submissions`, 401, { headers: { Cookie: unlocked.cookie } });
+    const lockedAgain = await json(`${base}/api/items`, { headers: { Cookie: unlocked.cookie } });
+    assertItemsHidePrices(lockedAgain.items, 'GET /api/items after owner lock');
   });
 
   await withServer(CLOSED_PORT, closedDbFile, { OWNER_PIN: '' }, async () => {
@@ -472,6 +534,7 @@ async function main() {
       body: JSON.stringify({ pin: TEST_PIN })
     });
     const catalog = await json(`${base}/api/catalog`);
+    assertItemsHidePrices(catalog.items, 'Catalog without OWNER_PIN');
     const rice = catalog.items.find((item) => item.name === 'Rice');
     const submitted = await json(`${base}/api/submissions`, {
       method: 'POST',
@@ -483,6 +546,7 @@ async function main() {
       })
     });
     if (submitted.staffName !== 'Luis') throw new Error('Check submit failed without OWNER_PIN');
+    assertSubmissionHidesPrices(submitted, 'Submission without OWNER_PIN');
     await expectStatus(`${base}/api/submissions`, 401);
     await expectStatus(`${base}/api/export/stock.csv`, 401);
   });
@@ -493,10 +557,11 @@ async function main() {
     const health = await json(`${base}/api/health`);
     if (health.items !== 93) throw new Error(`Migrated DB should keep 93 items, got ${health.items}`);
     const catalog = await json(`${base}/api/catalog`);
+    assertItemsHidePrices(catalog.items, 'Migrated unauthenticated catalog');
     const rice = catalog.items.find((item) => item.name === 'Rice');
     const chili = catalog.items.find((item) => item.name === 'Chili Oil');
-    if (!rice || rice.sku !== 'J03503' || rice.unitCost !== 42 || rice.unit !== 'case') {
-      throw new Error('Existing Rice item did not pick up JFC unit number and price');
+    if (!rice || rice.sku !== 'J03503' || rice.unit !== 'case') {
+      throw new Error('Existing Rice item did not pick up JFC unit number');
     }
     if (!chili || chili.sku || chili.unitCost != null || chili.unit !== 'bottle') {
       throw new Error('Existing Chili Oil item was changed unexpectedly');
@@ -513,8 +578,8 @@ async function main() {
     if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
       throw new Error('Existing Ramune item should keep a null target with the bottle note');
     }
-    if (!udon || udon.sku !== 'J04660' || udon.unitCost !== 24 || udon.targetLevel !== 4) {
-      throw new Error('Target-level sync overwrote JFC SKU or price');
+    if (!udon || udon.sku !== 'J04660' || udon.targetLevel !== 4) {
+      throw new Error('Target-level sync overwrote JFC SKU');
     }
     const unlocked = await request(`${base}/api/owner/unlock`, {
       method: 'POST',
@@ -522,6 +587,15 @@ async function main() {
       body: JSON.stringify({ pin: TEST_PIN })
     });
     if (!unlocked.cookie) throw new Error('Could not unlock migrated database');
+    const ownerCatalog = await json(`${base}/api/catalog`, { headers: { Cookie: unlocked.cookie } });
+    const ownerRice = ownerCatalog.items.find((item) => item.name === 'Rice');
+    const ownerUdon = ownerCatalog.items.find((item) => item.name === 'UDON');
+    if (!ownerRice || ownerRice.unitCost !== 42) {
+      throw new Error('Existing Rice item did not pick up JFC price after owner unlock');
+    }
+    if (!ownerUdon || ownerUdon.unitCost !== 24) {
+      throw new Error('Target-level sync overwrote JFC price');
+    }
     const list = await json(`${base}/api/submissions`, { headers: { Cookie: unlocked.cookie } });
     if (!list.submissions.length || list.submissions[0].staffName !== 'Aiko') {
       throw new Error('Existing check history was lost during JFC catalog sync');
@@ -591,8 +665,11 @@ async function main() {
       if (payload.itemsChecked !== submitted.itemsChecked || payload.itemsToBuy !== 2) {
         throw new Error('Webhook item counts mismatch');
       }
-      if (payload.estimatedCost !== submitted.estimatedCost) {
-        throw new Error('Webhook estimatedCost mismatch');
+      if (submitted.estimatedCost != null) {
+        throw new Error('Unauthenticated webhook submission response leaked estimatedCost');
+      }
+      if (payload.estimatedCost !== 84) {
+        throw new Error(`Webhook estimatedCost should stay 84, got ${payload.estimatedCost}`);
       }
       if (!Array.isArray(payload.buyList) || payload.buyList.length !== 2) {
         throw new Error('Webhook buyList should include only lines with toBuy > 0');
@@ -607,6 +684,23 @@ async function main() {
       }
       if (riceBuy.supplier !== 'JFC' || riceBuy.itemNote !== 'Need for Monday') {
         throw new Error('Webhook buyList Rice supplier or note mismatch');
+      }
+      if (riceBuy.unitPrice !== 42 && riceBuy.unitCost !== 42) {
+        throw new Error('Webhook buyList Rice line should include unitPrice 42');
+      }
+      const unlocked = await request(`${base}/api/owner/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: TEST_PIN })
+      });
+      if (!unlocked.cookie) throw new Error('Could not unlock after webhook submission');
+      const stored = await json(`${base}/api/submissions/${submitted.id}`, { headers: { Cookie: unlocked.cookie } });
+      if (stored.estimatedCost !== 84) {
+        throw new Error('Stored webhook submission should keep estimatedCost 84');
+      }
+      const storedRice = (stored.lines || []).find((line) => line.itemName === 'Rice');
+      if (!storedRice || storedRice.unitCost !== 42) {
+        throw new Error('Stored webhook submission should keep Rice unit price 42');
       }
       if (!eggsBuy || eggsBuy.toBuy !== 1 || eggsBuy.itemNote !== 'Two boxes') {
         throw new Error('Webhook buyList Eggs line mismatch');
@@ -650,7 +744,7 @@ async function main() {
   });
 
   console.log('Smoke test passed');
-  console.log('Owner PIN lock, Check submit, unlock, JFC unit numbers, target levels, fail-closed behavior, and submission webhook verified');
+  console.log('Owner PIN lock, hidden staff prices, Check submit, unlock, JFC unit numbers, target levels, fail-closed behavior, and submission webhook verified');
 }
 
 function writeLegacyDatabase(file) {

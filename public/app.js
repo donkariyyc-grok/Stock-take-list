@@ -58,6 +58,36 @@
     return `$${Number(value).toFixed(2)}`;
   }
 
+  function canSeePrices() {
+    return !!state.ownerUnlocked;
+  }
+
+  function itemPrice(item) {
+    if (!item) return null;
+    if (item.unitCost != null && item.unitCost !== '') return item.unitCost;
+    if (item.unitPrice != null && item.unitPrice !== '') return item.unitPrice;
+    return null;
+  }
+
+  function stripClientPrices() {
+    for (const item of state.catalog.items || []) {
+      item.unitCost = null;
+      item.unitPrice = null;
+    }
+    for (const line of Object.values(state.draft.lines || {})) {
+      if (line) line.unitCost = '';
+    }
+    if (state.done) {
+      state.done.estimatedCost = null;
+      for (const line of state.done.lines || []) {
+        line.unitCost = null;
+        line.unitPrice = null;
+        line.lineCost = null;
+      }
+    }
+    saveDraft();
+  }
+
   function fmtWhen(iso) {
     if (!iso) return '';
     const d = new Date(iso);
@@ -83,6 +113,7 @@
       state.ownerUnlocked = false;
       state.live = { submissions: [] };
       state.submissions = [];
+      stripClientPrices();
       renderLiveBanner();
       renderLockButton();
     }
@@ -95,7 +126,7 @@
       inStock: '',
       toBuy: '',
       endDate: '',
-      unitCost: item.unitCost ?? '',
+      unitCost: canSeePrices() ? (itemPrice(item) ?? '') : '',
       itemNote: item.defaultNote || ''
     };
   }
@@ -214,14 +245,19 @@
   }
 
   function submissionCsv(submission) {
-    const headers = ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit Number', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note'];
+    const showPrices = canSeePrices();
+    const headers = showPrices
+      ? ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit Number', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note']
+      : ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit Number', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Note'];
     const rows = (submission.lines || []).map((line) => {
-      const lineCost = Number(line.toBuy) > 0 && line.unitCost != null ? Number(line.toBuy) * Number(line.unitCost) : '';
-      return [
+      const price = itemPrice(line);
+      const lineCost = Number(line.toBuy) > 0 && price != null ? Number(line.toBuy) * Number(price) : '';
+      const base = [
         submission.checkDate, submission.submittedAt, submission.staffName, submission.status,
         line.supplierName, line.supplierNote, line.itemName, line.sku || '', line.unit,
-        line.inStock ?? '', line.toBuy ?? '', line.endDate || '', line.unitCost ?? '', lineCost, line.itemNote
+        line.inStock ?? '', line.toBuy ?? '', line.endDate || ''
       ];
+      return showPrices ? [...base, price ?? '', lineCost, line.itemNote] : [...base, line.itemNote];
     });
     return `\uFEFF${[headers, ...rows].map((row) => row.map(csvEscape).join(',')).join('\r\n')}\r\n`;
   }
@@ -268,7 +304,7 @@
         <div class="confirm-ok">Submitted. Howard can see this check now.</div>
         <div class="card">
           <h2>${esc(state.done.staffName)} · ${esc(state.done.checkDate)}</h2>
-          <p class="mu">${esc(fmtWhen(state.done.submittedAt))} · ${buyCount} items to buy · ${money(state.done.estimatedCost)}</p>
+          <p class="mu">${esc(fmtWhen(state.done.submittedAt))} · ${buyCount} items to buy${canSeePrices() ? ` · ${money(state.done.estimatedCost)}` : ''}</p>
           <div class="row-actions">
             <button class="btn" data-a="copy-done">Copy shopping list</button>
             <button class="btn ghost" data-a="export-done">Export Excel / CSV</button>
@@ -304,7 +340,8 @@
   function itemMeta(item) {
     const bits = [];
     if (item.sku) bits.push(esc(item.sku));
-    if (item.unitCost != null && item.unitCost !== '') bits.push(`${money(item.unitCost)} / ${esc(item.unit)}`);
+    const price = itemPrice(item);
+    if (canSeePrices() && price != null && price !== '') bits.push(`${money(price)} / ${esc(item.unit)}`);
     return bits.length ? `<div class="item-meta">${bits.join(' · ')}</div>` : '';
   }
 
@@ -332,15 +369,16 @@
             <input inputmode="decimal" data-item="${item.id}" data-f="toBuy" value="${esc(line.toBuy)}">
           </label>
         </div>
-        <button type="button" class="more-toggle" data-more="${item.id}">${open ? 'Hide details' : 'Expiry, cost, note'}</button>
+        <button type="button" class="more-toggle" data-more="${item.id}">${open ? 'Hide details' : (canSeePrices() ? 'Expiry, cost, note' : 'Expiry, note')}</button>
         <div class="more">
           <div class="grid3">
             <label>End date / expiry
               <input type="date" data-item="${item.id}" data-f="endDate" value="${esc(line.endDate)}">
             </label>
+            ${canSeePrices() ? `
             <label>Unit cost
               <input inputmode="decimal" data-item="${item.id}" data-f="unitCost" value="${esc(line.unitCost)}" placeholder="Optional">
-            </label>
+            </label>` : ''}
           </div>
           <label>Item note
             <input data-item="${item.id}" data-f="itemNote" value="${esc(line.itemNote)}" placeholder="Optional">
@@ -366,7 +404,7 @@
         ${rows.map((row) => `
           <div class="buy-line">
             <strong>${esc(row.itemName)}</strong>${row.sku ? ` <span class="sku">${esc(row.sku)}</span>` : ''} · buy ${esc(row.toBuy)} ${esc(row.unit)}
-            <div class="mu small">In stock ${esc(row.inStock ?? '—')}${row.endDate ? ` · ends ${esc(row.endDate)}` : ''}${row.unitCost != null ? ` · ${money(row.unitCost)} / ${esc(row.unit)}` : ''}</div>
+            <div class="mu small">In stock ${esc(row.inStock ?? '—')}${row.endDate ? ` · ends ${esc(row.endDate)}` : ''}${canSeePrices() && itemPrice(row) != null ? ` · ${money(itemPrice(row))} / ${esc(row.unit)}` : ''}</div>
             ${row.itemNote ? `<div class="small">${esc(row.itemNote)}</div>` : ''}
           </div>
         `).join('')}
@@ -386,7 +424,7 @@
             <span class="badge ${esc(row.status)}">${esc(row.status)}</span>
           </div>
           <div class="mu small">${esc(row.checkDate)} · ${esc(fmtWhen(row.submittedAt))}</div>
-          <div>${esc(row.itemsToBuy)} to buy · ${esc(row.itemsChecked)} checked · ${money(row.estimatedCost)}</div>
+          <div>${esc(row.itemsToBuy)} to buy · ${esc(row.itemsChecked)} checked${canSeePrices() ? ` · ${money(row.estimatedCost)}` : ''}</div>
         </summary>
         <div class="hist-body" data-body="${row.id}"><p class="mu">Loading order list…</p></div>
       </details>
@@ -426,7 +464,7 @@
         ${rows.map((row) => `
           <div class="buy-line">
             <strong>${esc(row.itemName)}</strong> <span class="unit">${esc(row.unit)}</span>${row.sku ? ` <span class="sku">${esc(row.sku)}</span>` : ''}
-            <div class="mu small">In stock ${esc(row.inStock ?? '—')} · To buy ${esc(row.toBuy ?? '—')}${row.endDate ? ` · ends ${esc(row.endDate)}` : ''}${row.unitCost != null ? ` · ${money(row.unitCost)}` : ''}</div>
+            <div class="mu small">In stock ${esc(row.inStock ?? '—')} · To buy ${esc(row.toBuy ?? '—')}${row.endDate ? ` · ends ${esc(row.endDate)}` : ''}${canSeePrices() && itemPrice(row) != null ? ` · ${money(itemPrice(row))}` : ''}</div>
             ${row.itemNote ? `<div class="small">${esc(row.itemNote)}</div>` : ''}
           </div>
         `).join('')}
@@ -456,7 +494,7 @@
         ${items.map((item) => `
           <div class="setup-item">
             <strong>${esc(item.name)}</strong>
-            <div class="mu small">${esc(item.supplier || 'No supplier')} · ${esc(item.unit)}${item.sku ? ` · ${esc(item.sku)}` : ''}${item.unitCost != null ? ` · ${money(item.unitCost)}` : ''}${item.targetLevel != null ? ` · target ${esc(item.targetLevel)}` : ''}</div>
+            <div class="mu small">${esc(item.supplier || 'No supplier')} · ${esc(item.unit)}${item.sku ? ` · ${esc(item.sku)}` : ''}${canSeePrices() && itemPrice(item) != null ? ` · ${money(itemPrice(item))}` : ''}${item.targetLevel != null ? ` · target ${esc(item.targetLevel)}` : ''}</div>
             ${item.defaultNote ? `<div class="small">${esc(item.defaultNote)}</div>` : ''}
             <div class="row-actions">
               <button class="btn ghost" data-edit-item="${item.id}">Edit</button>
@@ -585,7 +623,7 @@
           inStock: line.inStock,
           toBuy: line.toBuy,
           endDate: line.endDate,
-          unitCost: num(line.unitCost),
+          unitCost: canSeePrices() ? num(line.unitCost) : null,
           itemNote: line.itemNote
         };
       })
@@ -593,7 +631,7 @@
     return `
       <div class="sheet">
         <h2>Confirm &amp; submit</h2>
-        <p class="mu">${checked.length} items checked · ${buys.length} to buy · ${cost.known ? money(cost.total) : 'cost not entered'}${cost.missing ? ` · ${cost.missing} buy items missing cost` : ''}</p>
+        <p class="mu">${checked.length} items checked · ${buys.length} to buy${canSeePrices() ? ` · ${cost.known ? money(cost.total) : 'cost not entered'}${cost.missing ? ` · ${cost.missing} buy items missing cost` : ''}` : ''}</p>
         <label>Check date<input type="date" id="reviewDate" value="${esc(state.draft.date)}"></label>
         <label style="margin-top:8px">Staff name *
           <input id="reviewName" value="${esc(state.staffName)}" placeholder="Your name" autocomplete="name">
@@ -655,7 +693,9 @@
     const cost = estimatedCost(buys);
     $('#statChecked').textContent = `${checked}/${state.catalog.items.length}`;
     $('#statBuy').textContent = String(buys.length);
-    $('#statCost').textContent = cost.known ? money(cost.total) : '—';
+    const costWrap = $('#statCostWrap');
+    if (costWrap) costWrap.hidden = !canSeePrices();
+    $('#statCost').textContent = canSeePrices() && cost.known ? money(cost.total) : '—';
   }
 
   function openModal(html) {
@@ -680,11 +720,13 @@
           inStock: '',
           toBuy: '',
           endDate: '',
-          unitCost: item.unitCost ?? '',
+          unitCost: canSeePrices() ? (itemPrice(item) ?? '') : '',
           itemNote: item.defaultNote || ''
         };
-      } else if (state.draft.lines[item.id].unitCost === '' && item.unitCost != null) {
-        state.draft.lines[item.id].unitCost = item.unitCost;
+      } else if (canSeePrices() && state.draft.lines[item.id].unitCost === '' && itemPrice(item) != null) {
+        state.draft.lines[item.id].unitCost = itemPrice(item);
+      } else if (!canSeePrices()) {
+        state.draft.lines[item.id].unitCost = '';
       }
     }
   }
@@ -696,6 +738,7 @@
     if (!state.ownerUnlocked) {
       state.live = { submissions: [] };
       state.submissions = [];
+      stripClientPrices();
     }
   }
 
@@ -741,6 +784,11 @@
       state.ownerUnlocked = true;
       const next = state.pendingTab || 'history';
       closeModal();
+      await refreshCatalog();
+      if (state.done && state.done.id) {
+        try { state.done = await api(`/api/submissions/${state.done.id}`); }
+        catch (e) {}
+      }
       await refreshLive();
       await openOwnerTab(next);
       toast('Owner unlocked');
@@ -768,7 +816,9 @@
     state.submissions = [];
     state.pendingTab = null;
     state.tab = 'check';
+    stripClientPrices();
     closeModal();
+    try { await refreshCatalog(); } catch (e) {}
     render();
     toast('History and Setup locked');
   }
@@ -799,7 +849,7 @@
         inStock: line.inStock,
         toBuy: line.toBuy === '' ? 0 : line.toBuy,
         endDate: line.endDate,
-        unitCost: line.unitCost,
+        unitCost: canSeePrices() ? line.unitCost : '',
         itemNote: line.itemNote
       };
     });
@@ -913,7 +963,7 @@
       state.expanded[id] = !state.expanded[id];
       const card = more.closest('.item');
       card.classList.toggle('open', !!state.expanded[id]);
-      more.textContent = card.classList.contains('open') ? 'Hide details' : 'Expiry, cost, note';
+      more.textContent = card.classList.contains('open') ? 'Hide details' : (canSeePrices() ? 'Expiry, cost, note' : 'Expiry, note');
       return;
     }
 
