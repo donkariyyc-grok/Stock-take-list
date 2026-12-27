@@ -4,7 +4,7 @@ Mobile-first weekly stock check for Howard's restaurant. Staff fill the Sunday c
 
 ## What it does
 
-- **Check** — 93 inventory items grouped by supplier, with each supplier's cut-off / order note. Items show the keep/reorder rule from Howard's stock sheet, plus a target level when the rule matches the item unit. JFC items show the supplier unit number and CAD unit price. Staff enter In Stock, To Buy, optional expiry, unit cost, and item note, then confirm and submit. No PIN is required.
+- **Check** — 93 inventory items grouped by supplier, with each supplier's cut-off / order note. Items show the keep/reorder rule from Howard's stock sheet, plus a target level when the rule matches the item unit. JFC items show the supplier unit number. Unit prices and estimated costs stay hidden until the owner unlocks with the PIN. Staff enter In Stock, To Buy, optional expiry, and item note, then confirm and submit. No PIN is required.
 - **History** — newest submissions first, with staff name, buy count, estimated cost, and New / Reviewed / Ordered status. Expand a check to copy a supplier order or export CSV. Owner PIN required.
 - **Setup** — add, edit, and delete items, including unit number and unit cost; manage suppliers and cut-off notes; manage units; export the full stock list. Owner PIN required.
 
@@ -12,7 +12,7 @@ The first start seeds SQLite with all 93 items, 19 units, and 15 supplier notes 
 
 ## Owner PIN
 
-History, Setup, and the API routes behind them stay locked until the owner unlocks with a PIN.
+History, Setup, item prices, estimated costs, and the API routes behind them stay locked until the owner unlocks with a PIN. Staff can still complete a Check; the server stores catalog prices and sends them on the owner webhook, but it does not return those prices to a staff browser.
 
 Set `OWNER_PIN` on the server. Do not put the real PIN in source code or send it to the browser.
 
@@ -21,9 +21,9 @@ export OWNER_PIN='choose-a-pin'
 npm start
 ```
 
-If `OWNER_PIN` is missing, History and Setup fail closed: those tabs stay locked and owner API routes return `401`. Check and submitting a stock count still work.
+If `OWNER_PIN` is missing, History, Setup, and prices fail closed: those tabs stay locked, catalog responses omit unit prices, and owner API routes return `401`. Check and submitting a stock count still work.
 
-On a shared phone or tablet, tap **Lock** after reviewing History or Setup so the next person only sees Check.
+On a shared phone or tablet, tap **Lock** after reviewing History or Setup so the next person only sees Check and no prices.
 
 ## Submission webhook
 

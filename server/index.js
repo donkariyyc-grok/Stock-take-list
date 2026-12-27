@@ -41,6 +41,34 @@ function livePayload(req) {
   };
 }
 
+function stripItemPrices(item) {
+  return { ...item, unitCost: null, unitPrice: null };
+}
+
+function catalogFor(req) {
+  const cat = dbApi.catalog(db);
+  if (auth.isOwner(req)) return cat;
+  return { ...cat, items: cat.items.map(stripItemPrices) };
+}
+
+function stripSubmissionPrices(submission) {
+  if (!submission) return submission;
+  return {
+    ...submission,
+    estimatedCost: null,
+    lines: (submission.lines || []).map((line) => ({
+      ...line,
+      unitCost: null,
+      unitPrice: null,
+      lineCost: null
+    }))
+  };
+}
+
+function submissionFor(req, submission) {
+  return auth.isOwner(req) ? submission : stripSubmissionPrices(submission);
+}
+
 app.get('/api/health', (req, res) => {
   const cat = dbApi.catalog(db);
   res.json({
@@ -64,7 +92,11 @@ app.post('/api/owner/lock', (req, res) => {
 });
 
 app.get('/api/catalog', (req, res) => {
-  res.json(dbApi.catalog(db));
+  res.json(catalogFor(req));
+});
+
+app.get('/api/items', (req, res) => {
+  res.json({ items: catalogFor(req).items });
 });
 
 app.get('/api/live', (req, res) => {
@@ -101,7 +133,7 @@ app.post('/api/submissions', (req, res) => {
   try {
     const submission = dbApi.createSubmission(db, req.body || {});
     broadcast('submission', { updated: true });
-    res.status(201).json(submission);
+    res.status(201).json(submissionFor(req, submission));
     webhook.notifySubmission(submission);
   } catch (err) {
     sendError(res, err);

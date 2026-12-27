@@ -24,7 +24,9 @@ function buyListFrom(submission) {
       toBuy: line.toBuy,
       unit: line.unit || '',
       inStock: line.inStock === undefined ? null : line.inStock,
-      itemNote: line.itemNote || ''
+      itemNote: line.itemNote || '',
+      unitPrice: line.unitCost === undefined ? null : line.unitCost,
+      unitCost: line.unitCost === undefined ? null : line.unitCost
     }));
 }
 
