@@ -4,6 +4,7 @@ const path = require('path');
 const express = require('express');
 const dbApi = require('./db');
 const auth = require('./auth');
+const webhook = require('./webhook');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -101,6 +102,7 @@ app.post('/api/submissions', (req, res) => {
     const submission = dbApi.createSubmission(db, req.body || {});
     broadcast('submission', { updated: true });
     res.status(201).json(submission);
+    webhook.notifySubmission(submission);
   } catch (err) {
     sendError(res, err);
   }

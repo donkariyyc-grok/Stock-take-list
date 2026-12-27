@@ -25,11 +25,29 @@ If `OWNER_PIN` is missing, History and Setup fail closed: those tabs stay locked
 
 On a shared phone or tablet, tap **Lock** after reviewing History or Setup so the next person only sees Check.
 
+## Submission webhook
+
+After a staff check is saved, the server can notify an external alert routine. This is optional.
+
+Set `SUBMISSION_WEBHOOK_URL` to the HTTPS endpoint that should receive a `POST` with JSON event `submission.created`. If the URL is unset or empty, submissions behave as usual and no webhook is sent.
+
+Set `SUBMISSION_WEBHOOK_SECRET` to sign that payload. When the secret is set, the request includes `X-StockCheck-Signature: t=<unix>,v1=<hmac-sha256>` over `<t>.<raw JSON body>`.
+
+Webhook delivery is non-blocking: a slow or failed webhook does not delay or fail the staff submission. Do not put the webhook URL or secret in source code.
+
+```bash
+export OWNER_PIN='choose-a-pin'
+export SUBMISSION_WEBHOOK_URL='https://example.com/stock-check-hook'
+export SUBMISSION_WEBHOOK_SECRET='choose-a-webhook-secret'
+npm start
+```
+
 ## Run
 
 ```bash
 npm install
 export OWNER_PIN='choose-a-pin'
+# optional: export SUBMISSION_WEBHOOK_URL and SUBMISSION_WEBHOOK_SECRET
 npm start
 ```
 
