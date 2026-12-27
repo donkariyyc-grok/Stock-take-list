@@ -1,7 +1,9 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
@@ -9,10 +11,16 @@ const { DatabaseSync } = require('node:sqlite');
 const PORT = 3456;
 const CLOSED_PORT = 3457;
 const MIGRATE_PORT = 3458;
+const WEBHOOK_PORT = 3459;
+const WEBHOOK_FAIL_PORT = 3460;
+const WEBHOOK_LISTEN_PORT = 3461;
 const TEST_PIN = '4321';
+const TEST_WEBHOOK_SECRET = 'smoke-webhook-secret';
 const dbFile = path.join(os.tmpdir(), `sunday-stock-check-test-${Date.now()}.db`);
 const closedDbFile = path.join(os.tmpdir(), `sunday-stock-check-closed-${Date.now()}.db`);
 const migrateDbFile = path.join(os.tmpdir(), `sunday-stock-check-migrate-${Date.now()}.db`);
+const webhookDbFile = path.join(os.tmpdir(), `sunday-stock-check-webhook-${Date.now()}.db`);
+const webhookFailDbFile = path.join(os.tmpdir(), `sunday-stock-check-webhook-fail-${Date.now()}.db`);
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -59,7 +67,14 @@ async function waitForHealth(port) {
 function startServer(port, dbPath, extraEnv) {
   const child = spawn(process.execPath, ['server/index.js'], {
     cwd: path.join(__dirname, '..'),
-    env: { ...process.env, PORT: String(port), STOCK_DB_PATH: dbPath, ...extraEnv },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      STOCK_DB_PATH: dbPath,
+      SUBMISSION_WEBHOOK_URL: '',
+      SUBMISSION_WEBHOOK_SECRET: '',
+      ...extraEnv
+    },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let output = '';
@@ -93,6 +108,58 @@ async function ownerChecks(base, cookie) {
   const headers = cookie ? { Cookie: cookie } : {};
   await expectStatus(`${base}/api/submissions`, cookie ? 200 : 401, { headers });
   await expectStatus(`${base}/api/export/stock.csv`, cookie ? 200 : 401, { headers });
+}
+
+function parseSignature(header) {
+  const parts = {};
+  for (const piece of String(header || '').split(',')) {
+    const index = piece.indexOf('=');
+    if (index === -1) continue;
+    parts[piece.slice(0, index).trim()] = piece.slice(index + 1).trim();
+  }
+  return parts;
+}
+
+function expectedSignature(secret, timestamp, rawBody) {
+  return crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');
+}
+
+function startWebhookListener(port, handler) {
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      Promise.resolve(handler(req, rawBody))
+        .then(() => {
+          res.statusCode = 200;
+          res.end('ok');
+        })
+        .catch((err) => {
+          res.statusCode = 500;
+          res.end(err.message || 'error');
+        });
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve(server));
+  });
+}
+
+function closeServer(server) {
+  return new Promise((resolve) => {
+    if (!server) return resolve();
+    server.close(() => resolve());
+  });
+}
+
+async function waitFor(predicate, message, attempts = 40) {
+  for (let i = 0; i < attempts; i += 1) {
+    if (predicate()) return;
+    await wait(50);
+  }
+  throw new Error(message);
 }
 
 async function main() {
@@ -467,8 +534,123 @@ async function main() {
     }
   });
 
+  const received = [];
+  const listener = await startWebhookListener(WEBHOOK_LISTEN_PORT, (req, rawBody) => {
+    received.push({
+      method: req.method,
+      contentType: req.headers['content-type'] || '',
+      signature: req.headers['x-stockcheck-signature'] || '',
+      rawBody
+    });
+  });
+  try {
+    await withServer(WEBHOOK_PORT, webhookDbFile, {
+      OWNER_PIN: TEST_PIN,
+      SUBMISSION_WEBHOOK_URL: `http://127.0.0.1:${WEBHOOK_LISTEN_PORT}/hook`,
+      SUBMISSION_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET
+    }, async () => {
+      const base = `http://127.0.0.1:${WEBHOOK_PORT}`;
+      const catalog = await json(`${base}/api/catalog`);
+      const rice = catalog.items.find((item) => item.name === 'Rice');
+      const onions = catalog.items.find((item) => item.name === 'Onions');
+      const eggs = catalog.items.find((item) => item.name === 'Eggs');
+      const started = Date.now();
+      const submitted = await json(`${base}/api/submissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          staffName: 'Kenji',
+          checkDate: '2026-12-27',
+          lines: [
+            { itemId: rice.id, inStock: 1, toBuy: 2, itemNote: 'Need for Monday' },
+            { itemId: onions.id, inStock: 4, toBuy: 0 },
+            { itemId: eggs.id, inStock: 0, toBuy: 1, itemNote: 'Two boxes' }
+          ]
+        })
+      });
+      if (Date.now() - started > 2000) {
+        throw new Error('Submission waited on the webhook instead of returning immediately');
+      }
+      if (submitted.staffName !== 'Kenji' || submitted.itemsToBuy !== 2) {
+        throw new Error('Webhook submission summary mismatch');
+      }
+
+      await waitFor(() => received.length > 0, 'Webhook POST was not received after submission');
+      const hook = received[0];
+      if (hook.method !== 'POST') throw new Error('Webhook must use POST');
+      if (!hook.contentType.includes('application/json')) {
+        throw new Error('Webhook must send Content-Type application/json');
+      }
+      const payload = JSON.parse(hook.rawBody);
+      if (payload.event !== 'submission.created') throw new Error('Webhook event mismatch');
+      if (payload.submissionId !== submitted.id) throw new Error('Webhook submissionId mismatch');
+      if (payload.staffName !== 'Kenji' || payload.checkDate !== '2026-12-27') {
+        throw new Error('Webhook staff or date mismatch');
+      }
+      if (payload.submittedAt !== submitted.submittedAt) throw new Error('Webhook submittedAt mismatch');
+      if (payload.itemsChecked !== submitted.itemsChecked || payload.itemsToBuy !== 2) {
+        throw new Error('Webhook item counts mismatch');
+      }
+      if (payload.estimatedCost !== submitted.estimatedCost) {
+        throw new Error('Webhook estimatedCost mismatch');
+      }
+      if (!Array.isArray(payload.buyList) || payload.buyList.length !== 2) {
+        throw new Error('Webhook buyList should include only lines with toBuy > 0');
+      }
+      if (payload.buyList.some((line) => !(line.toBuy > 0))) {
+        throw new Error('Webhook buyList included a line that does not need buying');
+      }
+      const riceBuy = payload.buyList.find((line) => line.itemName === 'Rice');
+      const eggsBuy = payload.buyList.find((line) => line.itemName === 'Eggs');
+      if (!riceBuy || riceBuy.sku !== 'J03503' || riceBuy.toBuy !== 2 || riceBuy.unit !== 'case' || riceBuy.inStock !== 1) {
+        throw new Error('Webhook buyList Rice line mismatch');
+      }
+      if (riceBuy.supplier !== 'JFC' || riceBuy.itemNote !== 'Need for Monday') {
+        throw new Error('Webhook buyList Rice supplier or note mismatch');
+      }
+      if (!eggsBuy || eggsBuy.toBuy !== 1 || eggsBuy.itemNote !== 'Two boxes') {
+        throw new Error('Webhook buyList Eggs line mismatch');
+      }
+      const signature = parseSignature(hook.signature);
+      if (!signature.t || !signature.v1) {
+        throw new Error('Webhook signature header missing t or v1');
+      }
+      if (signature.v1 !== expectedSignature(TEST_WEBHOOK_SECRET, signature.t, hook.rawBody)) {
+        throw new Error('Webhook HMAC signature did not match the raw JSON body');
+      }
+    });
+  } finally {
+    await closeServer(listener);
+  }
+
+  await withServer(WEBHOOK_FAIL_PORT, webhookFailDbFile, {
+    OWNER_PIN: TEST_PIN,
+    SUBMISSION_WEBHOOK_URL: 'http://127.0.0.1:1/unreachable',
+    SUBMISSION_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET
+  }, async () => {
+    const base = `http://127.0.0.1:${WEBHOOK_FAIL_PORT}`;
+    const catalog = await json(`${base}/api/catalog`);
+    const rice = catalog.items.find((item) => item.name === 'Rice');
+    const started = Date.now();
+    const submitted = await json(`${base}/api/submissions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        staffName: 'Amina',
+        checkDate: '2026-12-27',
+        lines: [{ itemId: rice.id, inStock: 0, toBuy: 1 }]
+      })
+    });
+    if (Date.now() - started > 2000) {
+      throw new Error('Unreachable webhook delayed the staff submission response');
+    }
+    if (submitted.staffName !== 'Amina' || submitted.itemsToBuy !== 1) {
+      throw new Error('Submission failed when the webhook was unreachable');
+    }
+  });
+
   console.log('Smoke test passed');
-  console.log('Owner PIN lock, Check submit, unlock, JFC unit numbers, target levels, and fail-closed behavior verified');
+  console.log('Owner PIN lock, Check submit, unlock, JFC unit numbers, target levels, fail-closed behavior, and submission webhook verified');
 }
 
 function writeLegacyDatabase(file) {
