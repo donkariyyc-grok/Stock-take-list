@@ -55,14 +55,17 @@
       "category": "",
       "name": "Eggs",
       "supplier": "Wholesale Club",
-      "unit": "tray",
-      "defaultNote": "need 2 full box / week"
+      "unit": "box",
+      "targetLevel": 2,
+      "defaultNote": "Order if 0.5 box left"
     },
     {
       "category": "",
       "name": "Yam",
       "supplier": "Wholesale Club/Walmart",
-      "unit": "pcs"
+      "unit": "pcs",
+      "targetLevel": 3,
+      "defaultNote": "Order if 0.5 to 1 left"
     },
     {
       "category": "",
@@ -84,67 +87,89 @@
       "category": "",
       "name": "White Vinegar",
       "supplier": "Wholesale Club",
-      "unit": "bottle"
+      "unit": "bottle",
+      "targetLevel": 3,
+      "defaultNote": "Order if 1 bottle left"
     },
     {
       "category": "",
       "name": "Siracha",
       "supplier": "Wholesale Club",
-      "unit": "bottle"
+      "unit": "bottle",
+      "targetLevel": 1,
+      "defaultNote": "Order if 0.5 bottle left"
     },
     {
       "category": "",
       "name": "Sweet Chili Sauce",
       "supplier": "Wholesale Club",
-      "unit": "bottle"
+      "unit": "bottle",
+      "targetLevel": 1,
+      "defaultNote": "Order if 0.5 bottle left"
     },
     {
       "category": "",
       "name": "Sugar",
       "supplier": "Wholesale Club",
-      "unit": "bag"
+      "unit": "bag",
+      "targetLevel": 0.75,
+      "defaultNote": "Order if 0.25 bag left"
     },
     {
       "category": "",
       "name": "Salt",
       "supplier": "Wholesale Club",
-      "unit": "bag"
+      "unit": "bag",
+      "targetLevel": 0.75,
+      "defaultNote": "Order if 0.25 bag left"
     },
     {
       "category": "",
       "name": "Corn Startch",
       "supplier": "Wholesale Club",
-      "unit": "bag"
+      "unit": "bag",
+      "targetLevel": 0.75,
+      "defaultNote": "Order if 0.25 bag left"
     },
     {
       "category": "",
       "name": "Dish Soap",
       "supplier": "Wholesale Club",
-      "unit": "bottle"
+      "unit": "bottle",
+      "targetLevel": 2,
+      "defaultNote": "Order if 1 bottle left"
     },
     {
       "category": "",
       "name": "Bleach",
       "supplier": "Wholesale Club",
-      "unit": "bottle"
+      "unit": "bottle",
+      "targetLevel": 2,
+      "defaultNote": "Order if 0.5 bottle left"
     },
     {
       "category": "",
       "name": "Garbage Bag (Small)",
       "supplier": "Wholesale Club",
-      "unit": "box"
+      "unit": "box",
+      "targetLevel": 0.5,
+      "defaultNote": "Order if 0.25 box left"
     },
     {
       "category": "",
       "name": "Garbage Bag (Large)",
       "supplier": "Wholesale Club",
-      "unit": "box"
+      "unit": "box",
+      "targetLevel": 0.5,
+      "defaultNote": "Order if 0.25 box left"
     },
     {
       "category": "",
       "name": "Carrot",
       "supplier": "T&T",
-      "unit": "Each"
+      "unit": "Each",
+      "targetLevel": 9,
+      "defaultNote": "Order if 3 left"
     },
     {
       "category": "",
@@ -158,68 +183,89 @@
       "category": "",
       "name": "Zuchini",
       "supplier": "T&T",
-      "unit": "Each"
+      "unit": "Each",
+      "targetLevel": 2,
+      "defaultNote": "Order if 0.5 left"
     },
     {
       "category": "",
       "name": "Brocolli",
       "supplier": "T&T",
-      "unit": "Each"
+      "unit": "Each",
+      "targetLevel": 3,
+      "defaultNote": "Order if 1 left"
     },
     {
       "category": "",
       "name": "Red Pepper",
       "supplier": "T&T",
-      "unit": "Each"
+      "unit": "Each",
+      "targetLevel": 3,
+      "defaultNote": "Order if 0.5 left"
     },
     {
       "category": "",
       "name": "Egg Plants",
       "supplier": "T&T",
-      "unit": "Each"
+      "unit": "Each",
+      "targetLevel": 2,
+      "defaultNote": "Order if 0.5 left"
     },
     {
       "category": "",
       "name": "Kale",
       "supplier": "T&T / Safeway / Walmart",
-      "unit": "Each"
+      "unit": "Each",
+      "targetLevel": 1,
+      "defaultNote": "Order if 0.25 left"
     },
     {
       "category": "",
       "name": "Daikon",
       "supplier": "T&T",
-      "unit": "Each"
+      "unit": "Each",
+      "targetLevel": 1,
+      "defaultNote": "Order if 0.25 left"
     },
     {
       "category": "",
       "name": "Crab Stick",
       "supplier": "T&T",
       "unit": "bag",
-      "defaultNote": "Buy a bunch when on sale"
+      "targetLevel": 3,
+      "defaultNote": "Order if 1 bag left. Buy a bunch when on sale"
     },
     {
       "category": "",
       "name": "Bean Sauce (Yakiniku Sauce)",
       "supplier": "T&T",
-      "unit": "jar"
+      "unit": "jar",
+      "targetLevel": 2,
+      "defaultNote": "Order if 1 jar left"
     },
     {
       "category": "",
       "name": "Garlic",
       "supplier": "T&T / Wholesale Club",
-      "unit": "bag"
+      "unit": "bag",
+      "targetLevel": 1,
+      "defaultNote": "Order if 0.25 bag left"
     },
     {
       "category": "",
       "name": "Apple",
       "supplier": "T&T / Costco",
-      "unit": "Each"
+      "unit": "Each",
+      "targetLevel": 9,
+      "defaultNote": "Order if 6 left"
     },
     {
       "category": "",
       "name": "Ginger",
       "supplier": "T&T / Costco / Wholesale Club",
-      "unit": "bag"
+      "unit": "bag",
+      "targetLevel": 1,
+      "defaultNote": "Order if 0.25 bag left"
     },
     {
       "category": "",
@@ -233,7 +279,9 @@
       "category": "",
       "name": "Kimchi",
       "supplier": "Costco",
-      "unit": "bottle"
+      "unit": "bottle",
+      "targetLevel": 1,
+      "defaultNote": "Order if 0.5 bottle left"
     },
     {
       "category": "",
@@ -247,13 +295,17 @@
       "category": "",
       "name": "Kitchen Paper",
       "supplier": "Costco",
-      "unit": "Roll"
+      "unit": "Roll",
+      "targetLevel": 8,
+      "defaultNote": "Order if 2 roll left"
     },
     {
       "category": "",
       "name": "Toilet Paper",
       "supplier": "Costco",
-      "unit": "Roll"
+      "unit": "Roll",
+      "targetLevel": 10,
+      "defaultNote": "Order if 4 roll left"
     },
     {
       "category": "",
@@ -339,13 +391,15 @@
       "category": "",
       "name": "Chicken (5 order/jar)",
       "supplier": "Wah Hing",
-      "unit": "jar"
+      "unit": "jar",
+      "defaultNote": "Order if 6 jar left (30 order)"
     },
     {
       "category": "",
       "name": "Salmon (fillet)",
       "supplier": "City Fish",
-      "unit": "kg"
+      "unit": "kg",
+      "defaultNote": "Order if 6 fillets left"
     },
     {
       "category": "",
@@ -383,7 +437,8 @@
       "category": "",
       "name": "Ikura",
       "supplier": "City Fish",
-      "unit": "box"
+      "unit": "box",
+      "defaultNote": "Order if 2 box left"
     },
     {
       "category": "",
@@ -395,10 +450,10 @@
     },
     {
       "category": "",
-      "name": "Pork Lion - Katsu",
+      "name": "Pork Loin - Katsu",
       "supplier": "City Fish - Mike",
       "unit": "pcs",
-      "defaultNote": "Comes frozen, order earlier to defrost"
+      "defaultNote": "Order if big metal tray has 1 left (3 package). Comes frozen, order earlier to defrost"
     },
     {
       "category": "",
@@ -495,7 +550,8 @@
       "supplier": "JFC",
       "unit": "case",
       "sku": "J20970",
-      "unitCost": 48
+      "unitCost": 48,
+      "defaultNote": "Order if 0.25 blue box left"
     },
     {
       "category": "",
@@ -513,15 +569,17 @@
       "supplier": "JFC",
       "unit": "case",
       "sku": "U00204",
-      "unitCost": 25
+      "unitCost": 25,
+      "defaultNote": "Order if 0.25 bag left"
     },
     {
       "category": "",
-      "name": "While miso",
+      "name": "White miso",
       "supplier": "JFC",
       "unit": "case",
       "sku": "J18913",
-      "unitCost": 48.9
+      "unitCost": 48.9,
+      "defaultNote": "Order if 1/2 box left"
     },
     {
       "category": "",
@@ -529,7 +587,8 @@
       "supplier": "JFC",
       "unit": "case",
       "sku": "U02094",
-      "unitCost": 72
+      "unitCost": 72,
+      "defaultNote": "Order if 0.5 box left"
     },
     {
       "category": "",
@@ -537,7 +596,8 @@
       "supplier": "JFC",
       "unit": "case",
       "sku": "J30715",
-      "unitCost": 38
+      "unitCost": 38,
+      "defaultNote": "Order if 0.25 box left"
     },
     {
       "category": "",
@@ -545,7 +605,8 @@
       "supplier": "JFC",
       "unit": "case",
       "sku": "T05799",
-      "unitCost": 52
+      "unitCost": 52,
+      "defaultNote": "Order if 0.25 box left"
     },
     {
       "category": "",
@@ -561,7 +622,8 @@
       "category": "",
       "name": "Chili Oil",
       "supplier": "JFC",
-      "unit": "bottle"
+      "unit": "bottle",
+      "defaultNote": "Order if 0.25 bottle left"
     },
     {
       "category": "",
@@ -569,7 +631,8 @@
       "supplier": "JFC",
       "unit": "bag",
       "sku": "T02740",
-      "unitCost": 7
+      "unitCost": 7,
+      "defaultNote": "Order if 0.25 bag left"
     },
     {
       "category": "",
@@ -577,7 +640,8 @@
       "supplier": "JFC",
       "unit": "bag",
       "sku": "J74000",
-      "unitCost": 1.6
+      "unitCost": 1.6,
+      "defaultNote": "Order if 5 to 6 bags left"
     },
     {
       "category": "",
@@ -585,7 +649,8 @@
       "supplier": "JFC",
       "unit": "bag",
       "sku": "J05653",
-      "unitCost": 16
+      "unitCost": 16,
+      "defaultNote": "Order if 0.5 bag left"
     },
     {
       "category": "",
@@ -701,7 +766,8 @@
       "supplier": "JFC",
       "unit": "Roll",
       "sku": "J82349",
-      "unitCost": 32
+      "unitCost": 32,
+      "defaultNote": "Order if 0.25 roll left"
     },
     {
       "category": "",
@@ -709,25 +775,29 @@
       "supplier": "JFC",
       "unit": "Roll",
       "sku": "J82350",
-      "unitCost": 25
+      "unitCost": 25,
+      "defaultNote": "Order if 0.25 roll left"
     },
     {
       "category": "",
       "name": "Onions",
       "supplier": "ANC",
-      "unit": "bag"
+      "unit": "bag",
+      "defaultNote": "Order if 0.5 bag left"
     },
     {
       "category": "",
       "name": "Egg Tofu - round one",
       "supplier": "ANC",
-      "unit": "pack"
+      "unit": "pack",
+      "defaultNote": "Order if 5 pack left"
     },
     {
       "category": "",
       "name": "Soft Tofu (Miso tofu) - Purple",
       "supplier": "ANC",
-      "unit": "pack"
+      "unit": "pack",
+      "defaultNote": "Order if 5 pack left"
     },
     {
       "category": "",
@@ -742,13 +812,14 @@
       "name": "White Shrimp 26/30 - Tempura",
       "supplier": "ANC",
       "unit": "tray",
-      "defaultNote": "Always Keep 1/2 box"
+      "defaultNote": "Order if less than 0.5 box"
     },
     {
       "category": "",
       "name": "Spring Roll",
       "supplier": "ANC",
-      "unit": "tray"
+      "unit": "tray",
+      "defaultNote": "Order if 3 tray left"
     }
   ]
 }
