@@ -14,6 +14,7 @@ const MIGRATE_PORT = 3458;
 const WEBHOOK_PORT = 3459;
 const WEBHOOK_FAIL_PORT = 3460;
 const WEBHOOK_LISTEN_PORT = 3461;
+const V2_MIGRATE_PORT = 3462;
 const TEST_PIN = '4321';
 const TEST_WEBHOOK_SECRET = 'smoke-webhook-secret';
 const dbFile = path.join(os.tmpdir(), `sunday-stock-check-test-${Date.now()}.db`);
@@ -21,6 +22,7 @@ const closedDbFile = path.join(os.tmpdir(), `sunday-stock-check-closed-${Date.no
 const migrateDbFile = path.join(os.tmpdir(), `sunday-stock-check-migrate-${Date.now()}.db`);
 const webhookDbFile = path.join(os.tmpdir(), `sunday-stock-check-webhook-${Date.now()}.db`);
 const webhookFailDbFile = path.join(os.tmpdir(), `sunday-stock-check-webhook-fail-${Date.now()}.db`);
+const v2MigrateDbFile = path.join(os.tmpdir(), `sunday-stock-check-v2-migrate-${Date.now()}.db`);
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -194,8 +196,11 @@ async function main() {
 
     const catalog = await json(`${base}/api/catalog`);
     const names = catalog.items.map((item) => item.name);
-    for (const required of ['Cooking oil', 'Eggs', 'Rice', 'Onions', 'Spring Roll', 'Pork Lion - Katsu']) {
+    for (const required of ['Cooking oil', 'Eggs', 'Rice', 'Onions', 'Spring Roll', 'Pork Loin - Katsu', 'White miso']) {
       if (!names.includes(required)) throw new Error(`Missing seed item ${required}`);
+    }
+    for (const stale of ['Pork Lion - Katsu', 'While miso']) {
+      if (names.includes(stale)) throw new Error(`Stale item name still present: ${stale}`);
     }
     const jfc = catalog.suppliers.find((s) => s.name === 'JFC');
     if (!jfc || jfc.note !== 'Previous Day 11am cut off, Every Monday order') {
@@ -257,7 +262,14 @@ async function main() {
     const gyu = catalog.items.find((item) => item.name === 'Gyu');
     const buta = catalog.items.find((item) => item.name === 'Buta');
     const takoyaki = catalog.items.find((item) => item.name === 'Takoyaki');
-    const pork = catalog.items.find((item) => item.name === 'Pork Lion - Katsu');
+    const pork = catalog.items.find((item) => item.name === 'Pork Loin - Katsu');
+    const sugar = catalog.items.find((item) => item.name === 'Sugar');
+    const garbageSmall = catalog.items.find((item) => item.name === 'Garbage Bag (Small)');
+    const whiteMiso = catalog.items.find((item) => item.name === 'White miso');
+    const carrot = catalog.items.find((item) => item.name === 'Carrot');
+    const kitchenPaper = catalog.items.find((item) => item.name === 'Kitchen Paper');
+    const panko = catalog.items.find((item) => item.name === 'Panko');
+    const chicken = catalog.items.find((item) => item.name === 'Chicken (5 order/jar)');
     const konbu = catalog.items.find((item) => item.name === 'Konbu Powder');
     const ramune = catalog.items.find((item) => item.name === 'Ramune - Melon');
     const mochi = catalog.items.find((item) => item.name === 'Mochi - Green Tea');
@@ -304,8 +316,33 @@ async function main() {
     if (!tofu || tofu.targetLevel !== 6 || tofu.defaultNote !== 'Order only when 6 left') {
       throw new Error('Traditional Tofu should order only when 6 left');
     }
-    if (!eggs || eggs.targetLevel != null || eggs.defaultNote !== 'need 2 full box / week') {
-      throw new Error('Eggs should keep the box/week note without a mismatched tray target');
+    if (!eggs || eggs.unit !== 'box' || eggs.targetLevel !== 2 || eggs.defaultNote !== 'Order if 0.5 box left') {
+      throw new Error('Eggs should use box unit, target 2, and the 0.5 box reorder note');
+    }
+    const numericTargets = catalog.items.filter((item) => item.targetLevel != null);
+    if (numericTargets.length !== 59) {
+      throw new Error(`Expected 59 items with numeric targetLevel, got ${numericTargets.length}`);
+    }
+    if (!sugar || sugar.targetLevel !== 0.75 || sugar.defaultNote !== 'Order if 0.25 bag left') {
+      throw new Error('Sugar should keep decimal target 0.75');
+    }
+    if (!garbageSmall || garbageSmall.targetLevel !== 0.5 || garbageSmall.defaultNote !== 'Order if 0.25 box left') {
+      throw new Error('Garbage Bag (Small) should keep decimal target 0.5');
+    }
+    if (!carrot || carrot.targetLevel !== 9 || carrot.defaultNote !== 'Order if 3 left') {
+      throw new Error('Carrot should use target 9');
+    }
+    if (!kitchenPaper || kitchenPaper.targetLevel !== 8 || kitchenPaper.defaultNote !== 'Order if 2 roll left') {
+      throw new Error('Kitchen Paper should use target 8');
+    }
+    if (!whiteMiso || whiteMiso.sku !== 'J18913' || whiteMiso.targetLevel != null || whiteMiso.defaultNote !== 'Order if 1/2 box left') {
+      throw new Error('White miso should keep JFC SKU J18913 and the 1/2 box reorder note');
+    }
+    if (!panko || panko.targetLevel != null || panko.defaultNote !== 'Order if 0.25 blue box left' || panko.sku !== 'J20970') {
+      throw new Error('Panko should keep a null target, JFC SKU, and the blue-box reorder note');
+    }
+    if (!chicken || chicken.targetLevel != null || chicken.defaultNote !== 'Order if 6 jar left (30 order)') {
+      throw new Error('Chicken should keep a null target with the jar reorder note');
     }
     if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
       throw new Error('Ramune should keep the bottle reorder note without a case target');
@@ -313,17 +350,17 @@ async function main() {
     if (!mochi || mochi.targetLevel != null || mochi.defaultNote !== 'Order only when 1 box left') {
       throw new Error('Mochi should keep the box reorder note without a case target');
     }
-    if (!shrimp || shrimp.targetLevel != null || shrimp.defaultNote !== 'Always Keep 1/2 box') {
-      throw new Error('White Shrimp should keep the 1/2 box note without a tray target');
+    if (!shrimp || shrimp.targetLevel != null || shrimp.defaultNote !== 'Order if less than 0.5 box') {
+      throw new Error('White Shrimp should keep the 0.5 box note without a tray target');
     }
-    if (!crab || crab.targetLevel != null || crab.defaultNote !== 'Buy a bunch when on sale') {
-      throw new Error('Crab Stick should keep the sale reminder');
+    if (!crab || crab.targetLevel !== 3 || crab.defaultNote !== 'Order if 1 bag left. Buy a bunch when on sale') {
+      throw new Error('Crab Stick should use target 3 and keep the sale reminder');
     }
-    if (!pork || pork.targetLevel != null || !pork.defaultNote.toLowerCase().includes('frozen')) {
-      throw new Error('Pork Lion should keep the frozen defrost reminder');
+    if (!pork || pork.targetLevel != null || pork.defaultNote !== 'Order if big metal tray has 1 left (3 package). Comes frozen, order earlier to defrost') {
+      throw new Error('Pork Loin should keep a null target and the frozen defrost reminder');
     }
-    if (!yam || yam.targetLevel != null || yam.defaultNote) {
-      throw new Error('Yam has no binder reorder remark and should stay blank');
+    if (!yam || yam.targetLevel !== 3 || yam.defaultNote !== 'Order if 0.5 to 1 left') {
+      throw new Error('Yam should use target 3 and the 0.5 to 1 reorder note');
     }
     const catalogText = JSON.stringify(catalog);
     if (/403[-.\s]?\d{3}[-.\s]?\d{4}|587[-.\s]?\d{3}[-.\s]?\d{4}/.test(catalogText)) {
@@ -440,6 +477,10 @@ async function main() {
     }
     if (!ownerSichimi || ownerSichimi.unitCost !== 7) {
       throw new Error('Owner catalog should include Sichimi BAG price 7');
+    }
+    const ownerMiso = ownerCatalog.items.find((item) => item.name === 'White miso');
+    if (!ownerMiso || ownerMiso.sku !== 'J18913' || ownerMiso.unitCost !== 48.9) {
+      throw new Error('Owner catalog should keep White miso SKU J18913 and price 48.9');
     }
     const ownerItems = await json(`${base}/api/items`, { headers: { Cookie: unlocked.cookie } });
     const ownerItemsRice = (ownerItems.items || []).find((item) => item.name === 'Rice');
@@ -572,14 +613,33 @@ async function main() {
     const eggs = catalog.items.find((item) => item.name === 'Eggs');
     const ramune = catalog.items.find((item) => item.name === 'Ramune - Original');
     const udon = catalog.items.find((item) => item.name === 'UDON');
-    if (!eggs || eggs.targetLevel != null || eggs.defaultNote !== 'need 2 full box / week') {
-      throw new Error('Existing Eggs item did not pick up the binder reorder note');
+    const pork = catalog.items.find((item) => item.name === 'Pork Loin - Katsu');
+    const miso = catalog.items.find((item) => item.name === 'White miso');
+    const sugar = catalog.items.find((item) => item.name === 'Sugar');
+    if (!eggs || eggs.unit !== 'box' || eggs.targetLevel !== 2 || eggs.defaultNote !== 'Order if 0.5 box left') {
+      throw new Error('Existing Eggs item did not pick up the box unit, target 2, and reorder note');
     }
     if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
       throw new Error('Existing Ramune item should keep a null target with the bottle note');
     }
     if (!udon || udon.sku !== 'J04660' || udon.targetLevel !== 4) {
       throw new Error('Target-level sync overwrote JFC SKU');
+    }
+    if (!pork || pork.targetLevel != null || !pork.defaultNote.includes('frozen')) {
+      throw new Error('Existing Pork Lion item was not renamed to Pork Loin - Katsu');
+    }
+    if (catalog.items.some((item) => item.name === 'Pork Lion - Katsu' || item.name === 'While miso')) {
+      throw new Error('Migrated catalog still has a stale item name');
+    }
+    if (!miso || miso.sku !== 'J18913' || miso.defaultNote !== 'Order if 1/2 box left') {
+      throw new Error('Existing While miso item did not keep SKU J18913 after the White miso rename');
+    }
+    if (!sugar || sugar.targetLevel !== 0.75) {
+      throw new Error('Existing Sugar item did not pick up decimal target 0.75');
+    }
+    const numericTargets = catalog.items.filter((item) => item.targetLevel != null);
+    if (numericTargets.length !== 59) {
+      throw new Error(`Migrated DB should have 59 numeric target levels, got ${numericTargets.length}`);
     }
     const unlocked = await request(`${base}/api/owner/unlock`, {
       method: 'POST',
@@ -590,11 +650,15 @@ async function main() {
     const ownerCatalog = await json(`${base}/api/catalog`, { headers: { Cookie: unlocked.cookie } });
     const ownerRice = ownerCatalog.items.find((item) => item.name === 'Rice');
     const ownerUdon = ownerCatalog.items.find((item) => item.name === 'UDON');
+    const ownerMiso = ownerCatalog.items.find((item) => item.name === 'White miso');
     if (!ownerRice || ownerRice.unitCost !== 42) {
       throw new Error('Existing Rice item did not pick up JFC price after owner unlock');
     }
     if (!ownerUdon || ownerUdon.unitCost !== 24) {
       throw new Error('Target-level sync overwrote JFC price');
+    }
+    if (!ownerMiso || ownerMiso.unitCost !== 48.9 || ownerMiso.sku !== 'J18913') {
+      throw new Error('White miso rename overwrote JFC SKU or price');
     }
     const list = await json(`${base}/api/submissions`, { headers: { Cookie: unlocked.cookie } });
     if (!list.submissions.length || list.submissions[0].staffName !== 'Aiko') {
@@ -605,6 +669,76 @@ async function main() {
     });
     if (!detail.lines.some((line) => line.itemName === 'Rice' && Number(line.toBuy) === 2)) {
       throw new Error('Existing submission lines were lost during migration');
+    }
+  });
+
+  writePostV1Database(v2MigrateDbFile);
+  await withServer(V2_MIGRATE_PORT, v2MigrateDbFile, { OWNER_PIN: TEST_PIN }, async () => {
+    const base = `http://127.0.0.1:${V2_MIGRATE_PORT}`;
+    const health = await json(`${base}/api/health`);
+    if (health.items !== 93) throw new Error(`V2 migrated DB should keep 93 items, got ${health.items}`);
+    const catalog = await json(`${base}/api/catalog`);
+    const eggs = catalog.items.find((item) => item.name === 'Eggs');
+    const sugar = catalog.items.find((item) => item.name === 'Sugar');
+    const garbageLarge = catalog.items.find((item) => item.name === 'Garbage Bag (Large)');
+    const rice = catalog.items.find((item) => item.name === 'Rice');
+    const coke = catalog.items.find((item) => item.name === 'Coke');
+    const pork = catalog.items.find((item) => item.name === 'Pork Loin - Katsu');
+    const miso = catalog.items.find((item) => item.name === 'White miso');
+    const ramune = catalog.items.find((item) => item.name === 'Ramune - Original');
+    const tempura = catalog.items.find((item) => item.name === 'Tempura Batter');
+    if (!eggs || eggs.unit !== 'box' || eggs.targetLevel !== 2 || eggs.defaultNote !== 'Order if 0.5 box left') {
+      throw new Error('Post-v1 Eggs item did not migrate to box / target 2');
+    }
+    if (!sugar || sugar.targetLevel !== 0.75 || sugar.defaultNote !== 'Order if 0.25 bag left') {
+      throw new Error('Post-v1 Sugar item did not pick up decimal target 0.75');
+    }
+    if (!garbageLarge || garbageLarge.targetLevel !== 0.5) {
+      throw new Error('Post-v1 Garbage Bag (Large) did not pick up decimal target 0.5');
+    }
+    if (!rice || rice.targetLevel !== 2 || rice.defaultNote !== 'Always keep 2' || rice.sku !== 'J03503') {
+      throw new Error('V2 migration overwrote an existing Rice target, note, or SKU');
+    }
+    if (!coke || coke.targetLevel !== 1 || coke.defaultNote !== 'Order when 1 tray left') {
+      throw new Error('V2 migration overwrote an existing Coke target or note');
+    }
+    if (!pork || pork.defaultNote !== 'Order if big metal tray has 1 left (3 package). Comes frozen, order earlier to defrost') {
+      throw new Error('Post-v1 Pork Lion item was not renamed and updated');
+    }
+    if (!miso || miso.sku !== 'J18913' || miso.defaultNote !== 'Order if 1/2 box left') {
+      throw new Error('Post-v1 While miso item did not keep SKU J18913 after rename');
+    }
+    if (catalog.items.some((item) => item.name === 'Pork Lion - Katsu' || item.name === 'While miso')) {
+      throw new Error('Post-v1 migration left a stale item name');
+    }
+    if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
+      throw new Error('V2 migration changed a keep-as-is Ramune item');
+    }
+    if (!tempura || tempura.defaultNote !== 'Always keep 2/3' || tempura.sku !== 'J70123') {
+      throw new Error('V2 migration changed Tempura Batter');
+    }
+    const numericTargets = catalog.items.filter((item) => item.targetLevel != null);
+    if (numericTargets.length !== 59) {
+      throw new Error(`Post-v1 migration should have 59 numeric target levels, got ${numericTargets.length}`);
+    }
+    const unlocked = await request(`${base}/api/owner/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: TEST_PIN })
+    });
+    if (!unlocked.cookie) throw new Error('Could not unlock post-v1 migrated database');
+    const ownerCatalog = await json(`${base}/api/catalog`, { headers: { Cookie: unlocked.cookie } });
+    const ownerMiso = ownerCatalog.items.find((item) => item.name === 'White miso');
+    const ownerRice = ownerCatalog.items.find((item) => item.name === 'Rice');
+    if (!ownerMiso || ownerMiso.unitCost !== 48.9) {
+      throw new Error('Post-v1 White miso rename overwrote JFC price');
+    }
+    if (!ownerRice || ownerRice.unitCost !== 42) {
+      throw new Error('Post-v1 migration overwrote Rice price');
+    }
+    const list = await json(`${base}/api/submissions`, { headers: { Cookie: unlocked.cookie } });
+    if (!list.submissions.length || list.submissions[0].staffName !== 'Aiko') {
+      throw new Error('Existing check history was lost during target_levels_v2 sync');
     }
   });
 
@@ -818,8 +952,8 @@ function writeLegacyDatabase(file) {
   `);
   seed.items.forEach((item, i) => {
     const supplierId = item.supplier === 'JFC' ? 1 : null;
-    const unit = item.name === 'Rice' ? 'bag' : item.unit;
-    insertItem.run(item.name, item.category || '', supplierId, unit, i);
+    const unit = item.name === 'Rice' ? 'bag' : (item.name === 'Eggs' ? 'tray' : item.unit);
+    insertItem.run(legacyItemName(item.name), item.category || '', supplierId, unit, i);
   });
   db.prepare(`
     INSERT INTO submissions (staff_name, check_date, submitted_at, status, items_checked, items_to_buy, estimated_cost, notes_snapshot)
@@ -830,6 +964,178 @@ function writeLegacyDatabase(file) {
       submission_id, item_id, item_name, category, supplier_name, supplier_note, unit,
       in_stock, to_buy, end_date, unit_cost, item_note, target_level, sort_order
     ) VALUES (1, 1, 'Rice', '', 'JFC', 'Previous Day 11am cut off, Every Monday order', 'bag', 1, 2, NULL, 28, '', NULL, 0)
+  `).run();
+  db.close();
+}
+
+function legacyItemName(name) {
+  if (name === 'Pork Loin - Katsu') return 'Pork Lion - Katsu';
+  if (name === 'White miso') return 'While miso';
+  return name;
+}
+
+function preV2Item(item) {
+  const next = {
+    name: legacyItemName(item.name),
+    unit: item.unit,
+    sku: item.sku || '',
+    unitCost: item.unitCost,
+    targetLevel: item.targetLevel,
+    defaultNote: item.defaultNote || ''
+  };
+  const resets = {
+    Eggs: { unit: 'tray', targetLevel: null, defaultNote: 'need 2 full box / week' },
+    Yam: { targetLevel: null, defaultNote: '' },
+    'White Vinegar': { targetLevel: null, defaultNote: '' },
+    Siracha: { targetLevel: null, defaultNote: '' },
+    'Sweet Chili Sauce': { targetLevel: null, defaultNote: '' },
+    Sugar: { targetLevel: null, defaultNote: '' },
+    Salt: { targetLevel: null, defaultNote: '' },
+    'Corn Startch': { targetLevel: null, defaultNote: '' },
+    'Dish Soap': { targetLevel: null, defaultNote: '' },
+    Bleach: { targetLevel: null, defaultNote: '' },
+    'Garbage Bag (Small)': { targetLevel: null, defaultNote: '' },
+    'Garbage Bag (Large)': { targetLevel: null, defaultNote: '' },
+    Carrot: { targetLevel: null, defaultNote: '' },
+    Zuchini: { targetLevel: null, defaultNote: '' },
+    Brocolli: { targetLevel: null, defaultNote: '' },
+    'Red Pepper': { targetLevel: null, defaultNote: '' },
+    'Egg Plants': { targetLevel: null, defaultNote: '' },
+    Daikon: { targetLevel: null, defaultNote: '' },
+    'Crab Stick': { targetLevel: null, defaultNote: 'Buy a bunch when on sale' },
+    'Bean Sauce (Yakiniku Sauce)': { targetLevel: null, defaultNote: '' },
+    Apple: { targetLevel: null, defaultNote: '' },
+    Kale: { targetLevel: null, defaultNote: '' },
+    Garlic: { targetLevel: null, defaultNote: '' },
+    Ginger: { targetLevel: null, defaultNote: '' },
+    Kimchi: { targetLevel: null, defaultNote: '' },
+    'Kitchen Paper': { targetLevel: null, defaultNote: '' },
+    'Toilet Paper': { targetLevel: null, defaultNote: '' },
+    'Chicken (5 order/jar)': { defaultNote: '' },
+    'Salmon (fillet)': { defaultNote: '' },
+    Ikura: { defaultNote: '' },
+    'Pork Loin - Katsu': { defaultNote: 'Comes frozen, order earlier to defrost' },
+    Onions: { defaultNote: '' },
+    'Egg Tofu - round one': { defaultNote: '' },
+    'Soft Tofu (Miso tofu) - Purple': { defaultNote: '' },
+    'White Shrimp 26/30 - Tempura': { defaultNote: 'Always Keep 1/2 box' },
+    'Spring Roll': { defaultNote: '' },
+    Panko: { defaultNote: '' },
+    'TOGO soysauce': { defaultNote: '' },
+    'White miso': { defaultNote: '' },
+    Mirin: { defaultNote: '' },
+    'Rice Vinegar': { defaultNote: '' },
+    'Bulldog Tonkatsu Sauce': { defaultNote: '' },
+    'Chili Oil': { defaultNote: '' },
+    Sichimi: { defaultNote: '' },
+    Edamame: { defaultNote: '' },
+    'Shitaki - Mushroom': { defaultNote: '' },
+    'Food Wrap - 18*2000': { defaultNote: '' },
+    'Food Wrap - 12*2000': { defaultNote: '' }
+  };
+  const reset = resets[item.name];
+  if (!reset) return next;
+  return { ...next, ...reset, name: reset.name || next.name };
+}
+
+function writePostV1Database(file) {
+  cleanupDb(file);
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE units (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE suppliers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      note TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '',
+      supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+      unit TEXT NOT NULL,
+      unit_cost REAL,
+      sku TEXT NOT NULL DEFAULT '',
+      target_level REAL,
+      default_note TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_name TEXT NOT NULL,
+      check_date TEXT NOT NULL,
+      submitted_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'New',
+      items_checked INTEGER NOT NULL DEFAULT 0,
+      items_to_buy INTEGER NOT NULL DEFAULT 0,
+      estimated_cost REAL,
+      notes_snapshot TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE submission_lines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+      item_id INTEGER,
+      item_name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '',
+      supplier_name TEXT NOT NULL DEFAULT '',
+      supplier_note TEXT NOT NULL DEFAULT '',
+      unit TEXT NOT NULL DEFAULT '',
+      sku TEXT NOT NULL DEFAULT '',
+      in_stock REAL,
+      to_buy REAL,
+      end_date TEXT,
+      unit_cost REAL,
+      item_note TEXT NOT NULL DEFAULT '',
+      target_level REAL,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+  const seed = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'server', 'seed.json'), 'utf8'));
+  seed.units.forEach((name, i) => {
+    db.prepare('INSERT INTO units (name, sort_order) VALUES (?, ?)').run(name, i);
+  });
+  db.prepare('INSERT INTO suppliers (name, note, sort_order) VALUES (?, ?, ?)').run('JFC', 'Previous Day 11am cut off, Every Monday order', 0);
+  db.prepare('INSERT INTO suppliers (name, note, sort_order) VALUES (?, ?, ?)').run('Wholesale Club', 'Tuesday - Howard buy', 1);
+  const insertItem = db.prepare(`
+    INSERT INTO items (name, category, supplier_id, unit, unit_cost, sku, target_level, default_note, sort_order, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+  seed.items.forEach((item, i) => {
+    const previous = preV2Item(item);
+    const supplierId = item.supplier === 'JFC' ? 1 : (item.supplier === 'Wholesale Club' ? 2 : null);
+    insertItem.run(
+      previous.name,
+      item.category || '',
+      supplierId,
+      previous.unit,
+      previous.unitCost == null ? null : previous.unitCost,
+      previous.sku,
+      previous.targetLevel == null ? null : previous.targetLevel,
+      previous.defaultNote,
+      i
+    );
+  });
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('jfc_catalog_v1', '2026-12-20T00:00:00.000Z');
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('target_levels_v1', '2026-12-20T00:00:00.000Z');
+  db.prepare(`
+    INSERT INTO submissions (staff_name, check_date, submitted_at, status, items_checked, items_to_buy, estimated_cost, notes_snapshot)
+    VALUES ('Aiko', '2026-12-13', '2026-12-13T18:00:00.000Z', 'Ordered', 1, 1, 56, '{}')
+  `).run();
+  db.prepare(`
+    INSERT INTO submission_lines (
+      submission_id, item_id, item_name, category, supplier_name, supplier_note, unit, sku,
+      in_stock, to_buy, end_date, unit_cost, item_note, target_level, sort_order
+    ) VALUES (1, 1, 'Rice', '', 'JFC', 'Previous Day 11am cut off, Every Monday order', 'case', 'J03503', 1, 2, NULL, 28, '', 2, 0)
   `).run();
   db.close();
 }

@@ -6,6 +6,62 @@ const { DatabaseSync } = require('node:sqlite');
 
 const STATUSES = ['New', 'Reviewed', 'Ordered'];
 
+const ITEM_NAME_ALIASES = {
+  'White miso': ['While miso'],
+  'Pork Loin - Katsu': ['Pork Lion - Katsu']
+};
+
+const TARGET_LEVELS_V2_ITEMS = new Set([
+  'Eggs',
+  'White Vinegar',
+  'Siracha',
+  'Sweet Chili Sauce',
+  'Sugar',
+  'Salt',
+  'Corn Startch',
+  'Dish Soap',
+  'Bleach',
+  'Garbage Bag (Small)',
+  'Garbage Bag (Large)',
+  'Yam',
+  'Carrot',
+  'Zuchini',
+  'Brocolli',
+  'Red Pepper',
+  'Egg Plants',
+  'Daikon',
+  'Crab Stick',
+  'Bean Sauce (Yakiniku Sauce)',
+  'Apple',
+  'Kale',
+  'Garlic',
+  'Ginger',
+  'Kimchi',
+  'Kitchen Paper',
+  'Toilet Paper',
+  'Chicken (5 order/jar)',
+  'Salmon (fillet)',
+  'Ikura',
+  'Pork Loin - Katsu',
+  'Onions',
+  'Egg Tofu - round one',
+  'Soft Tofu (Miso tofu) - Purple',
+  'White Shrimp 26/30 - Tempura',
+  'Spring Roll',
+  'Panko',
+  'TOGO soysauce',
+  'White miso',
+  'Mirin',
+  'Rice Vinegar',
+  'Bulldog Tonkatsu Sauce',
+  'Chili Oil',
+  'Sichimi',
+  'Edamame',
+  'Shitaki - Mushroom',
+  'Food Wrap - 18*2000',
+  'Food Wrap - 12*2000'
+]);
+
 function dbPath() {
   return process.env.STOCK_DB_PATH || path.join(__dirname, '..', 'data', 'stock.db');
 }
@@ -21,7 +77,25 @@ function openDatabase() {
   seedIfEmpty(db);
   applyJfcCatalog(db);
   applyTargetLevels(db);
+  applyTargetLevelsV2(db);
   return db;
+}
+
+function itemLookupNames(name) {
+  return [name, ...(ITEM_NAME_ALIASES[name] || [])];
+}
+
+function findActiveItemByName(db, name) {
+  const findItem = db.prepare(`
+    SELECT id, name, sku, unit_cost AS unitCost, unit, target_level AS targetLevel, default_note AS defaultNote
+    FROM items
+    WHERE name = ? AND active = 1
+  `);
+  for (const candidate of itemLookupNames(name)) {
+    const row = findItem.get(candidate);
+    if (row) return row;
+  }
+  return null;
 }
 
 function columnNames(db, table) {
@@ -175,6 +249,7 @@ function seedIfEmpty(db) {
     db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('seed_source', seed.source || '');
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('jfc_catalog_v1', new Date().toISOString());
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('target_levels_v1', new Date().toISOString());
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('target_levels_v2', new Date().toISOString());
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -211,7 +286,11 @@ function applyJfcCatalog(db) {
         if ((item.supplier || '').trim() !== 'JFC') continue;
         const sku = String(item.sku || '').trim();
         if (!sku) continue;
-        const row = findItem.get(item.name, jfc.id);
+        let row = null;
+        for (const candidate of itemLookupNames(item.name)) {
+          row = findItem.get(candidate, jfc.id);
+          if (row) break;
+        }
         if (!row) continue;
         updateItem.run(sku, numOrNull(item.unitCost), item.unit, row.id);
       }
@@ -233,10 +312,6 @@ function applyTargetLevels(db) {
   if (applied) return { applied: false };
 
   const seed = loadSeed();
-  const findItem = db.prepare(`
-    SELECT id FROM items
-    WHERE name = ? AND active = 1
-  `);
   const updateItem = db.prepare(`
     UPDATE items SET target_level = ?, default_note = ?
     WHERE id = ?
@@ -245,7 +320,7 @@ function applyTargetLevels(db) {
   db.exec('BEGIN');
   try {
     for (const item of seed.items) {
-      const row = findItem.get(item.name);
+      const row = findActiveItemByName(db, item.name);
       if (!row) continue;
       updateItem.run(
         numOrNull(item.targetLevel),
@@ -255,6 +330,45 @@ function applyTargetLevels(db) {
     }
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
       'target_levels_v1',
+      new Date().toISOString()
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { applied: true };
+}
+
+function applyTargetLevelsV2(db) {
+  const applied = db.prepare('SELECT value FROM meta WHERE key = ?').get('target_levels_v2');
+  if (applied) return { applied: false };
+
+  const seed = loadSeed();
+  const renameItem = db.prepare('UPDATE items SET name = ? WHERE id = ?');
+  const updateItem = db.prepare(`
+    UPDATE items SET target_level = ?, default_note = ?, unit = ?
+    WHERE id = ?
+  `);
+
+  db.exec('BEGIN');
+  try {
+    for (const item of seed.items) {
+      if (!TARGET_LEVELS_V2_ITEMS.has(item.name)) continue;
+      const row = findActiveItemByName(db, item.name);
+      if (!row) continue;
+      if (row.name !== item.name) {
+        renameItem.run(item.name, row.id);
+      }
+      updateItem.run(
+        numOrNull(item.targetLevel),
+        String(item.defaultNote || '').trim(),
+        item.name === 'Eggs' ? item.unit : row.unit,
+        row.id
+      );
+    }
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+      'target_levels_v2',
       new Date().toISOString()
     );
     db.exec('COMMIT');
