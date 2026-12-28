@@ -22,6 +22,8 @@ const DRINK_NOTE_ITEMS = new Set([
   'Ramune - Watermelon'
 ]);
 
+const QUANTUM_TRADING_SUPPLIER = '2690115 Alberta Ltd. (Quantum trading)';
+
 const TARGET_LEVELS_V2_ITEMS = new Set([
   'Eggs',
   'White Vinegar',
@@ -90,6 +92,7 @@ function openDatabase() {
   applyTargetLevels(db);
   applyTargetLevelsV2(db);
   applyDrinkNotes(db);
+  applyQuantumTradingCatalog(db);
   return db;
 }
 
@@ -263,6 +266,7 @@ function seedIfEmpty(db) {
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('target_levels_v1', new Date().toISOString());
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('target_levels_v2', new Date().toISOString());
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('drink_notes_v1', new Date().toISOString());
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('quantum_trading_catalog_v1', new Date().toISOString());
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -412,6 +416,57 @@ function applyDrinkNotes(db) {
     }
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
       'drink_notes_v1',
+      new Date().toISOString()
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { applied: true };
+}
+
+function applyQuantumTradingCatalog(db) {
+  const applied = db.prepare('SELECT value FROM meta WHERE key = ?').get('quantum_trading_catalog_v1');
+  if (applied) return { applied: false };
+
+  const seed = loadSeed();
+  const findSupplier = db.prepare('SELECT id FROM suppliers WHERE name = ?');
+  const insertSupplier = db.prepare('INSERT INTO suppliers (name, note, sort_order) VALUES (?, ?, ?)');
+  const findItem = db.prepare('SELECT id FROM items WHERE name = ? AND active = 1');
+  const insertItem = db.prepare(`
+    INSERT INTO items (name, category, supplier_id, unit, unit_cost, sku, target_level, default_note, sort_order, active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+
+  db.exec('BEGIN');
+  try {
+    let supplier = findSupplier.get(QUANTUM_TRADING_SUPPLIER);
+    if (!supplier) {
+      const note = (seed.supplierNotes && seed.supplierNotes[QUANTUM_TRADING_SUPPLIER]) || '';
+      const result = insertSupplier.run(QUANTUM_TRADING_SUPPLIER, note, nextSort(db, 'suppliers'));
+      supplier = { id: Number(result.lastInsertRowid) };
+    }
+
+    for (const item of seed.items) {
+      if ((item.supplier || '').trim() !== QUANTUM_TRADING_SUPPLIER) continue;
+      if (findItem.get(item.name)) continue;
+      ensureUnit(db, item.unit);
+      insertItem.run(
+        item.name,
+        item.category || '',
+        supplier.id,
+        item.unit,
+        numOrNull(item.unitCost),
+        String(item.sku || '').trim(),
+        numOrNull(item.targetLevel),
+        String(item.defaultNote || '').trim(),
+        nextSort(db, 'items')
+      );
+    }
+
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+      'quantum_trading_catalog_v1',
       new Date().toISOString()
     );
     db.exec('COMMIT');

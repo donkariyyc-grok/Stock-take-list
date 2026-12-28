@@ -17,6 +17,22 @@ const WEBHOOK_LISTEN_PORT = 3461;
 const V2_MIGRATE_PORT = 3462;
 const TEST_PIN = '4321';
 const TEST_WEBHOOK_SECRET = 'smoke-webhook-secret';
+const QUANTUM_SUPPLIER = '2690115 Alberta Ltd. (Quantum trading)';
+const QUANTUM_ITEMS = [
+  ['26 oz rectangular kraft paper container (300pc/box)', 'Salmon don to-go'],
+  ['SH12 Deli container with hold (250sets/box) - 12oz', 'Miso soup, udon soup'],
+  ['JHR170 Clear rectangular PP Lid (300pc/box)', 'Salmon don to-go'],
+  ['NB1100L - Lid (300pcs/box)', 'Udon cover'],
+  ['NB1100 - PP BOWL (300pcs/box)', 'Udon bowl'],
+  ['F74 - Lid (2500pc/box) - 3.25oz', 'Sauce togo'],
+  ['LH32 - Red bento box (300pcs/box)', 'Bento togo'],
+  ['LH32L - Lid for red bento box (300pcs/box)', 'Bento to go'],
+  ['T12K - Large Bag (500pcs/box)', ''],
+  ['37oz Round Kraft Paper Bowl (300pc/box)', ''],
+  ['T08K - Small Bag (500pcs/box)', ''],
+  ['EP188 (150pcs/box)', 'Tempura to go box'],
+  ['EP61 (250pcs/box)', 'Takoyaki, Spring Roll']
+];
 const dbFile = path.join(os.tmpdir(), `sunday-stock-check-test-${Date.now()}.db`);
 const closedDbFile = path.join(os.tmpdir(), `sunday-stock-check-closed-${Date.now()}.db`);
 const migrateDbFile = path.join(os.tmpdir(), `sunday-stock-check-migrate-${Date.now()}.db`);
@@ -92,7 +108,7 @@ function cleanupDb(file) {
   }
 }
 
-async function withServer(port, dbPath, extraEnv, fn) {
+async function withServer(port, dbPath, extraEnv, fn, options = {}) {
   const child = startServer(port, dbPath, extraEnv);
   try {
     await waitForHealth(port);
@@ -102,8 +118,42 @@ async function withServer(port, dbPath, extraEnv, fn) {
     throw err;
   } finally {
     child.kill('SIGTERM');
-    cleanupDb(dbPath);
+    if (!options.keepDb) cleanupDb(dbPath);
   }
+}
+
+function originalSeedItems(seed) {
+  return seed.items.filter((item) => item.supplier !== QUANTUM_SUPPLIER);
+}
+
+function assertQuantumCatalog(catalog, label) {
+  const supplier = catalog.suppliers.find((row) => row.name === QUANTUM_SUPPLIER);
+  if (!supplier) throw new Error(`${label} missing supplier ${QUANTUM_SUPPLIER}`);
+  if (supplier.note) throw new Error(`${label} Quantum trading supplier note should stay empty`);
+  if (supplier.itemCount !== QUANTUM_ITEMS.length) {
+    throw new Error(`${label} expected ${QUANTUM_ITEMS.length} Quantum trading items, got ${supplier.itemCount}`);
+  }
+  const lastSupplier = catalog.suppliers[catalog.suppliers.length - 1];
+  if (!lastSupplier || lastSupplier.name !== QUANTUM_SUPPLIER) {
+    throw new Error(`${label} should list Quantum trading after the existing suppliers`);
+  }
+  const items = catalog.items.filter((item) => item.supplier === QUANTUM_SUPPLIER);
+  if (items.length !== QUANTUM_ITEMS.length) {
+    throw new Error(`${label} expected ${QUANTUM_ITEMS.length} Quantum trading catalog rows, got ${items.length}`);
+  }
+  QUANTUM_ITEMS.forEach(([name, note], index) => {
+    const matches = catalog.items.filter((item) => item.name === name);
+    if (matches.length !== 1) {
+      throw new Error(`${label} expected one ${name} item, got ${matches.length}`);
+    }
+    const item = items[index];
+    if (!item || item.name !== name) {
+      throw new Error(`${label} Quantum trading item ${index + 1} should be ${name}`);
+    }
+    if (item.unit !== 'box' || item.sku || item.unitCost != null || item.targetLevel != null || item.defaultNote !== note) {
+      throw new Error(`${label} ${name} should use box, empty SKU/cost/target, and note "${note}"`);
+    }
+  });
 }
 
 async function ownerChecks(base, cookie) {
@@ -196,9 +246,9 @@ async function main() {
   await withServer(PORT, dbFile, { OWNER_PIN: TEST_PIN }, async () => {
     const base = `http://127.0.0.1:${PORT}`;
     const health = await json(`${base}/api/health`);
-    if (health.items !== 93) throw new Error(`Expected 93 items, got ${health.items}`);
+    if (health.items !== 106) throw new Error(`Expected 106 items, got ${health.items}`);
     if (health.units !== 19) throw new Error(`Expected 19 units, got ${health.units}`);
-    if (health.suppliers !== 15) throw new Error(`Expected 15 suppliers, got ${health.suppliers}`);
+    if (health.suppliers !== 16) throw new Error(`Expected 16 suppliers, got ${health.suppliers}`);
 
     const catalog = await json(`${base}/api/catalog`);
     const names = catalog.items.map((item) => item.name);
@@ -220,6 +270,7 @@ async function main() {
     if (!mike || !mike.note.includes('Comes Frozen')) {
       throw new Error('City Fish - Mike note missing');
     }
+    assertQuantumCatalog(catalog, 'Fresh catalog');
     const unitNames = catalog.units.map((u) => u.name);
     for (const unit of ['kg', 'Each', 'Roll', 'Bucket', 'dozen']) {
       if (!unitNames.includes(unit)) throw new Error(`Missing unit ${unit}`);
@@ -564,11 +615,14 @@ async function main() {
     const stockRes = await fetch(`${base}/api/export/stock.csv`, { headers: { Cookie: unlocked.cookie } });
     const stockCsv = await stockRes.text();
     const stockLines = stockCsv.trim().split(/\r?\n/);
-    if (!stockRes.ok || stockLines.length !== 94) {
-      throw new Error(`Stock CSV should have 93 items, got ${stockLines.length - 1}`);
+    if (!stockRes.ok || stockLines.length !== 107) {
+      throw new Error(`Stock CSV should have 106 items, got ${stockLines.length - 1}`);
     }
     if (!stockCsv.includes('Unit Number') || !stockCsv.includes('J03503') || !stockCsv.includes('J04660')) {
       throw new Error('Stock CSV missing JFC unit numbers');
+    }
+    if (!stockCsv.includes(QUANTUM_SUPPLIER) || !stockCsv.includes('EP61 (250pcs/box)')) {
+      throw new Error('Stock CSV missing Quantum trading supplier items');
     }
 
     const live = await json(`${base}/api/live`, { headers: { Cookie: unlocked.cookie } });
@@ -654,9 +708,10 @@ async function main() {
   await withServer(MIGRATE_PORT, migrateDbFile, { OWNER_PIN: TEST_PIN }, async () => {
     const base = `http://127.0.0.1:${MIGRATE_PORT}`;
     const health = await json(`${base}/api/health`);
-    if (health.items !== 93) throw new Error(`Migrated DB should keep 93 items, got ${health.items}`);
+    if (health.items !== 106) throw new Error(`Migrated DB should keep 106 items, got ${health.items}`);
     const catalog = await json(`${base}/api/catalog`);
     assertItemsHidePrices(catalog.items, 'Migrated unauthenticated catalog');
+    assertQuantumCatalog(catalog, 'Migrated catalog');
     const rice = catalog.items.find((item) => item.name === 'Rice');
     const chili = catalog.items.find((item) => item.name === 'Chili Oil');
     if (!rice || rice.sku !== 'J03503' || rice.unit !== 'case') {
@@ -729,14 +784,24 @@ async function main() {
     if (!detail.lines.some((line) => line.itemName === 'Rice' && Number(line.toBuy) === 2)) {
       throw new Error('Existing submission lines were lost during migration');
     }
+  }, { keepDb: true });
+
+  await withServer(MIGRATE_PORT, migrateDbFile, { OWNER_PIN: TEST_PIN }, async () => {
+    const base = `http://127.0.0.1:${MIGRATE_PORT}`;
+    const health = await json(`${base}/api/health`);
+    if (health.items !== 106) throw new Error(`Restarted migrated DB duplicated items, got ${health.items}`);
+    if (health.suppliers !== 2) throw new Error(`Restarted migrated DB should keep 2 suppliers, got ${health.suppliers}`);
+    const catalog = await json(`${base}/api/catalog`);
+    assertQuantumCatalog(catalog, 'Restarted migrated catalog');
   });
 
   writePostV1Database(v2MigrateDbFile);
   await withServer(V2_MIGRATE_PORT, v2MigrateDbFile, { OWNER_PIN: TEST_PIN }, async () => {
     const base = `http://127.0.0.1:${V2_MIGRATE_PORT}`;
     const health = await json(`${base}/api/health`);
-    if (health.items !== 93) throw new Error(`V2 migrated DB should keep 93 items, got ${health.items}`);
+    if (health.items !== 106) throw new Error(`V2 migrated DB should keep 106 items, got ${health.items}`);
     const catalog = await json(`${base}/api/catalog`);
+    assertQuantumCatalog(catalog, 'Post-v1 migrated catalog');
     const eggs = catalog.items.find((item) => item.name === 'Eggs');
     const sugar = catalog.items.find((item) => item.name === 'Sugar');
     const garbageLarge = catalog.items.find((item) => item.name === 'Garbage Bag (Large)');
@@ -1010,7 +1075,7 @@ function writeLegacyDatabase(file) {
     INSERT INTO items (name, category, supplier_id, unit, unit_cost, target_level, default_note, sort_order, active)
     VALUES (?, ?, ?, ?, NULL, NULL, '', ?, 1)
   `);
-  seed.items.forEach((item, i) => {
+  originalSeedItems(seed).forEach((item, i) => {
     const supplierId = item.supplier === 'JFC' ? 1 : null;
     const unit = item.name === 'Rice' ? 'bag' : (item.name === 'Eggs' ? 'tray' : item.unit);
     insertItem.run(legacyItemName(item.name), item.category || '', supplierId, unit, i);
@@ -1170,7 +1235,7 @@ function writePostV1Database(file) {
     INSERT INTO items (name, category, supplier_id, unit, unit_cost, sku, target_level, default_note, sort_order, active)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
-  seed.items.forEach((item, i) => {
+  originalSeedItems(seed).forEach((item, i) => {
     const previous = preV2Item(item);
     const supplierId = item.supplier === 'JFC' ? 1 : (item.supplier === 'Wholesale Club' ? 2 : null);
     insertItem.run(

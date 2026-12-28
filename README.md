@@ -4,11 +4,11 @@ Mobile-first weekly stock check for Howard's restaurant. Staff fill the Sunday c
 
 ## What it does
 
-- **Check** — 93 inventory items grouped by supplier, with each supplier's cut-off / order note. Items show the keep/reorder rule from Howard's stock sheet, plus a target level when the rule matches the item unit. JFC items show the supplier unit number. Unit prices and estimated costs stay hidden until the owner unlocks with the PIN. Staff enter In Stock, To Buy, optional expiry, and item note, then confirm and submit. No PIN is required.
+- **Check** — 106 inventory items grouped by supplier, with each supplier's cut-off / order note. Items show the keep/reorder rule from Howard's stock sheet, plus a target level when the rule matches the item unit. JFC items show the supplier unit number. Unit prices and estimated costs stay hidden until the owner unlocks with the PIN. Staff enter In Stock, To Buy, optional expiry, and item note, then confirm and submit. No PIN is required.
 - **History** — newest submissions first, with staff name, buy count, and New / Reviewed / Ordered status. Expand a check to copy a supplier order or export CSV. No PIN is required. Estimated costs stay hidden until the owner unlocks. Changing a check's status stays owner-only.
 - **Setup** — add, edit, and delete items, including unit number and unit cost; manage suppliers and cut-off notes; manage units; export the full stock list. Owner PIN required.
 
-The first start seeds SQLite with all 93 items, 19 units, and 15 supplier notes from Howard's previous stock list. Existing databases keep their check history and pick up JFC unit numbers, prices, target levels, and reorder notes on the next start.
+The first start seeds SQLite with all 106 items, 19 units, and 16 supplier notes from Howard's previous stock list. Existing databases keep their check history and pick up JFC unit numbers, prices, target levels, reorder notes, and the 2690115 Alberta Ltd. (Quantum trading) supplier with its 13 packaging items on the next start.
 
 ## Owner PIN
 
