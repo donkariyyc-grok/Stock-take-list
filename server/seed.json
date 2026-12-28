@@ -36,7 +36,8 @@
     "Wah Hing": "2 Days advance",
     "Wholesale Club": "Tuesday - Howard buy",
     "Wholesale Club/Walmart": "Tuesday - Howard buy",
-    "Wholesale club/ANC": "Tuesday - Howard buy or $300 minimum (day before)"
+    "Wholesale club/ANC": "Tuesday - Howard buy or $300 minimum (day before)",
+    "2690115 Alberta Ltd. (Quantum trading)": ""
   },
   "history": [
     "2026-12-02 · Howard · 15 to buy"
@@ -820,6 +821,97 @@
       "supplier": "ANC",
       "unit": "tray",
       "defaultNote": "Order if 3 tray left"
+    },
+    {
+      "category": "",
+      "name": "26 oz rectangular kraft paper container (300pc/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Salmon don to-go"
+    },
+    {
+      "category": "",
+      "name": "SH12 Deli container with hold (250sets/box) - 12oz",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Miso soup, udon soup"
+    },
+    {
+      "category": "",
+      "name": "JHR170 Clear rectangular PP Lid (300pc/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Salmon don to-go"
+    },
+    {
+      "category": "",
+      "name": "NB1100L - Lid (300pcs/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Udon cover"
+    },
+    {
+      "category": "",
+      "name": "NB1100 - PP BOWL (300pcs/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Udon bowl"
+    },
+    {
+      "category": "",
+      "name": "F74 - Lid (2500pc/box) - 3.25oz",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Sauce togo"
+    },
+    {
+      "category": "",
+      "name": "LH32 - Red bento box (300pcs/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Bento togo"
+    },
+    {
+      "category": "",
+      "name": "LH32L - Lid for red bento box (300pcs/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Bento to go"
+    },
+    {
+      "category": "",
+      "name": "T12K - Large Bag (500pcs/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": ""
+    },
+    {
+      "category": "",
+      "name": "37oz Round Kraft Paper Bowl (300pc/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": ""
+    },
+    {
+      "category": "",
+      "name": "T08K - Small Bag (500pcs/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": ""
+    },
+    {
+      "category": "",
+      "name": "EP188 (150pcs/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Tempura to go box"
+    },
+    {
+      "category": "",
+      "name": "EP61 (250pcs/box)",
+      "supplier": "2690115 Alberta Ltd. (Quantum trading)",
+      "unit": "box",
+      "defaultNote": "Takoyaki, Spring Roll"
     }
   ]
 }
