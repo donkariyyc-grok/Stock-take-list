@@ -108,8 +108,14 @@ async function withServer(port, dbPath, extraEnv, fn) {
 
 async function ownerChecks(base, cookie) {
   const headers = cookie ? { Cookie: cookie } : {};
-  await expectStatus(`${base}/api/submissions`, cookie ? 200 : 401, { headers });
   await expectStatus(`${base}/api/export/stock.csv`, cookie ? 200 : 401, { headers });
+  if (!cookie) {
+    await expectStatus(`${base}/api/items`, 401, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Owner check item', unit: 'kg' })
+    });
+  }
 }
 
 function assertItemsHidePrices(items, label) {
@@ -344,7 +350,24 @@ async function main() {
     if (!chicken || chicken.targetLevel != null || chicken.defaultNote !== 'Order if 6 jar left (30 order)') {
       throw new Error('Chicken should keep a null target with the jar reorder note');
     }
-    if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
+    const drinkNote = 'Packing: 6 btl x 3. Unit: Bottle. Order only when around 6 bottle left (not including pop fridge).';
+    const drinkItems = [
+      ['Daruma', 'J21031'],
+      ['Musk Melon', 'J49955'],
+      ['Musk Mango', 'J49953'],
+      ['Ramune - Original', 'J26461'],
+      ['Ramune - Peach', 'J47763'],
+      ['Ramune - Lychee', 'J47764'],
+      ['Ramune - Melon', 'J26459'],
+      ['Ramune - Watermelon', 'J73838']
+    ];
+    for (const [name, sku] of drinkItems) {
+      const item = catalog.items.find((row) => row.name === name);
+      if (!item || item.sku !== sku || item.unit !== 'case' || item.targetLevel != null || item.defaultNote !== drinkNote) {
+        throw new Error(`${name} should keep case unit, SKU ${sku}, a null target, and the packing bottle note`);
+      }
+    }
+    if (!ramune || ramune.targetLevel != null || ramune.defaultNote !== drinkNote) {
       throw new Error('Ramune should keep the bottle reorder note without a case target');
     }
     if (!mochi || mochi.targetLevel != null || mochi.defaultNote !== 'Order only when 1 box left') {
@@ -402,12 +425,33 @@ async function main() {
     assertSubmissionHidesPrices(submitted, 'Unauthenticated POST /api/submissions');
 
     const liveLocked = await json(`${base}/api/live`);
-    if ((liveLocked.submissions || []).length) {
-      throw new Error('Locked live payload leaked submissions');
+    if (!(liveLocked.submissions || []).length) {
+      throw new Error('History live payload should include submissions without a PIN');
+    }
+    if (liveLocked.submissions.some((row) => row.estimatedCost != null)) {
+      throw new Error('Locked live payload leaked estimatedCost');
     }
 
-    await expectStatus(`${base}/api/submissions`, 401);
-    await expectStatus(`${base}/api/submissions/${submitted.id}`, 401);
+    const publicList = await json(`${base}/api/submissions`);
+    if (!publicList.submissions.length || publicList.submissions[0].id !== submitted.id) {
+      throw new Error('History list should be readable without a PIN');
+    }
+    if (publicList.submissions.some((row) => row.estimatedCost != null)) {
+      throw new Error('Unauthenticated History list leaked estimatedCost');
+    }
+    const publicDetail = await json(`${base}/api/submissions/${submitted.id}`);
+    if (publicDetail.staffName !== 'Maria') throw new Error('Staff could not view a History submission');
+    assertSubmissionHidesPrices(publicDetail, 'Unauthenticated GET /api/submissions/:id');
+    const publicCsvRes = await fetch(`${base}/api/export/submissions/${submitted.id}.csv`);
+    const publicCsv = await publicCsvRes.text();
+    if (!publicCsvRes.ok || !publicCsv.includes('Rice') || publicCsv.includes('Unit Cost') || publicCsv.includes('Line Cost')) {
+      throw new Error('Unauthenticated History CSV should omit price columns');
+    }
+    const publicTxtRes = await fetch(`${base}/api/export/submissions/${submitted.id}.txt`);
+    const publicTxt = await publicTxtRes.text();
+    if (!publicTxtRes.ok || !publicTxt.includes('Rice') || publicTxt.includes('28.5') || publicTxt.includes('$57')) {
+      throw new Error('Unauthenticated History shopping list leaked a price');
+    }
     await expectStatus(`${base}/api/submissions/${submitted.id}`, 401, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -436,8 +480,6 @@ async function main() {
       body: JSON.stringify({ name: 'crate' })
     });
     await expectStatus(`${base}/api/export/stock.csv`, 401);
-    await expectStatus(`${base}/api/export/submissions/${submitted.id}.csv`, 401);
-    await expectStatus(`${base}/api/export/submissions/${submitted.id}.txt`, 401);
 
     await expectStatus(`${base}/api/owner/unlock`, 401, {
       method: 'POST',
@@ -558,7 +600,10 @@ async function main() {
     const afterLock = await json(`${base}/api/owner/status`, { headers: { Cookie: unlocked.cookie } });
     if (afterLock.unlocked) throw new Error('Lock did not clear the owner session');
     await ownerChecks(base, '');
-    await expectStatus(`${base}/api/submissions`, 401, { headers: { Cookie: unlocked.cookie } });
+    const historyAfterLock = await json(`${base}/api/submissions`, { headers: { Cookie: unlocked.cookie } });
+    if (!historyAfterLock.submissions.length || historyAfterLock.submissions.some((row) => row.estimatedCost != null)) {
+      throw new Error('History after owner lock should stay readable without prices');
+    }
     const lockedAgain = await json(`${base}/api/items`, { headers: { Cookie: unlocked.cookie } });
     assertItemsHidePrices(lockedAgain.items, 'GET /api/items after owner lock');
   });
@@ -588,8 +633,21 @@ async function main() {
     });
     if (submitted.staffName !== 'Luis') throw new Error('Check submit failed without OWNER_PIN');
     assertSubmissionHidesPrices(submitted, 'Submission without OWNER_PIN');
-    await expectStatus(`${base}/api/submissions`, 401);
+    const historyWithoutPin = await json(`${base}/api/submissions`);
+    if (!historyWithoutPin.submissions.length || historyWithoutPin.submissions[0].staffName !== 'Luis') {
+      throw new Error('History should be readable when OWNER_PIN is missing');
+    }
+    if (historyWithoutPin.submissions.some((row) => row.estimatedCost != null)) {
+      throw new Error('History without OWNER_PIN leaked estimatedCost');
+    }
+    const detailWithoutPin = await json(`${base}/api/submissions/${submitted.id}`);
+    assertSubmissionHidesPrices(detailWithoutPin, 'History detail without OWNER_PIN');
     await expectStatus(`${base}/api/export/stock.csv`, 401);
+    await expectStatus(`${base}/api/items`, 401, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Should stay locked', unit: 'kg' })
+    });
   });
 
   writeLegacyDatabase(migrateDbFile);
@@ -619,8 +677,9 @@ async function main() {
     if (!eggs || eggs.unit !== 'box' || eggs.targetLevel !== 2 || eggs.defaultNote !== 'Order if 0.5 box left') {
       throw new Error('Existing Eggs item did not pick up the box unit, target 2, and reorder note');
     }
-    if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
-      throw new Error('Existing Ramune item should keep a null target with the bottle note');
+    const drinkNote = 'Packing: 6 btl x 3. Unit: Bottle. Order only when around 6 bottle left (not including pop fridge).';
+    if (!ramune || ramune.targetLevel != null || ramune.unit !== 'case' || ramune.defaultNote !== drinkNote) {
+      throw new Error('Existing Ramune item should keep a null target with the packing bottle note');
     }
     if (!udon || udon.sku !== 'J04660' || udon.targetLevel !== 4) {
       throw new Error('Target-level sync overwrote JFC SKU');
@@ -711,8 +770,9 @@ async function main() {
     if (catalog.items.some((item) => item.name === 'Pork Lion - Katsu' || item.name === 'While miso')) {
       throw new Error('Post-v1 migration left a stale item name');
     }
-    if (!ramune || ramune.targetLevel != null || !ramune.defaultNote.includes('6 bottle')) {
-      throw new Error('V2 migration changed a keep-as-is Ramune item');
+    const drinkNote = 'Packing: 6 btl x 3. Unit: Bottle. Order only when around 6 bottle left (not including pop fridge).';
+    if (!ramune || ramune.targetLevel != null || ramune.unit !== 'case' || ramune.defaultNote !== drinkNote) {
+      throw new Error('V2 migration should apply the packing bottle note to Ramune');
     }
     if (!tempura || tempura.defaultNote !== 'Always keep 2/3' || tempura.sku !== 'J70123') {
       throw new Error('V2 migration changed Tempura Batter');
@@ -878,7 +938,7 @@ async function main() {
   });
 
   console.log('Smoke test passed');
-  console.log('Owner PIN lock, hidden staff prices, Check submit, unlock, JFC unit numbers, target levels, fail-closed behavior, and submission webhook verified');
+  console.log('Public History, owner PIN lock, hidden staff prices, Check submit, unlock, JFC unit numbers, drink notes, target levels, fail-closed behavior, and submission webhook verified');
 }
 
 function writeLegacyDatabase(file) {

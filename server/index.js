@@ -30,14 +30,20 @@ function broadcast(event, data) {
   }
 }
 
+function stripSubmissionSummary(row) {
+  return { ...row, estimatedCost: null };
+}
+
+function listSubmissionsFor(req) {
+  const rows = dbApi.listSubmissions(db);
+  return auth.isOwner(req) ? rows : rows.map(stripSubmissionSummary);
+}
+
 function livePayload(req) {
-  if (!auth.isOwner(req)) {
-    return { locked: true, submissions: [] };
-  }
   return {
-    locked: false,
+    locked: !auth.isOwner(req),
     ...dbApi.latestStamp(db),
-    submissions: dbApi.listSubmissions(db).slice(0, 8)
+    submissions: listSubmissionsFor(req).slice(0, 8)
   };
 }
 
@@ -119,14 +125,14 @@ app.get('/api/events', (req, res) => {
   });
 });
 
-app.get('/api/submissions', auth.requireOwner, (req, res) => {
-  res.json({ submissions: dbApi.listSubmissions(db) });
+app.get('/api/submissions', (req, res) => {
+  res.json({ submissions: listSubmissionsFor(req) });
 });
 
-app.get('/api/submissions/:id', auth.requireOwner, (req, res) => {
+app.get('/api/submissions/:id', (req, res) => {
   const submission = dbApi.getSubmission(db, Number(req.params.id));
   if (!submission) return res.status(404).json({ error: 'Submission not found' });
-  res.json(submission);
+  res.json(submissionFor(req, submission));
 });
 
 app.post('/api/submissions', (req, res) => {
@@ -256,15 +262,15 @@ app.get('/api/export/stock.csv', auth.requireOwner, (req, res) => {
   res.send(dbApi.stockCsv(db));
 });
 
-app.get('/api/export/submissions/:id.csv', auth.requireOwner, (req, res) => {
-  const csv = dbApi.submissionCsv(db, Number(req.params.id));
+app.get('/api/export/submissions/:id.csv', (req, res) => {
+  const csv = dbApi.submissionCsv(db, Number(req.params.id), { includePrices: auth.isOwner(req) });
   if (!csv) return res.status(404).json({ error: 'Submission not found' });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="sunday-stock-check-${req.params.id}.csv"`);
   res.send(csv);
 });
 
-app.get('/api/export/submissions/:id.txt', auth.requireOwner, (req, res) => {
+app.get('/api/export/submissions/:id.txt', (req, res) => {
   const submission = dbApi.getSubmission(db, Number(req.params.id));
   if (!submission) return res.status(404).json({ error: 'Submission not found' });
   const supplier = req.query.supplier ? String(req.query.supplier) : '';
@@ -283,9 +289,9 @@ if (require.main === module) {
     console.log(`Catalog: ${cat.items.length} items, ${cat.units.length} units, ${cat.suppliers.length} suppliers`);
     console.log(`Database: ${dbApi.dbPath()}`);
     if (auth.pinConfigured()) {
-      console.log('Owner PIN: configured (History and Setup are locked)');
+      console.log('Owner PIN: configured (Setup and prices are locked)');
     } else {
-      console.log('Owner PIN: OWNER_PIN is not set; History and Setup stay locked');
+      console.log('Owner PIN: OWNER_PIN is not set; Setup and prices stay locked');
     }
   });
 }

@@ -85,6 +85,12 @@
         line.lineCost = null;
       }
     }
+    for (const row of state.submissions || []) {
+      if (row) row.estimatedCost = null;
+    }
+    for (const row of (state.live && state.live.submissions) || []) {
+      if (row) row.estimatedCost = null;
+    }
     saveDraft();
   }
 
@@ -111,8 +117,6 @@
     const body = type.includes('application/json') ? await res.json() : await res.text();
     if (res.status === 401 && path !== '/api/owner/unlock') {
       state.ownerUnlocked = false;
-      state.live = { submissions: [] };
-      state.submissions = [];
       stripClientPrices();
       renderLiveBanner();
       renderLockButton();
@@ -276,7 +280,7 @@
 
   function renderLiveBanner() {
     const banner = $('#liveBanner');
-    const rows = state.ownerUnlocked ? (state.live.submissions || []).slice(0, 3) : [];
+    const rows = (state.live.submissions || []).slice(0, 3);
     if (!rows.length) {
       banner.hidden = true;
       banner.innerHTML = '';
@@ -432,12 +436,14 @@
   }
 
   function historyDetailHtml(submission) {
-    return `
+    const statusRow = state.ownerUnlocked ? `
       <div class="status-row">
         ${['New', 'Reviewed', 'Ordered'].map((status) => `
           <button type="button" class="${submission.status === status ? 'on' : ''}" data-status="${submission.id}" data-value="${status}">${status}</button>
         `).join('')}
-      </div>
+      </div>` : '';
+    return `
+      ${statusRow}
       <div class="row-actions">
         <button class="btn" data-copy-sub="${submission.id}">Copy shopping list</button>
         <button class="btn ghost" data-export-sub="${submission.id}">Export Excel / CSV</button>
@@ -579,7 +585,7 @@
       return `
         <div class="sheet pin-sheet">
           <h2>Owner PIN required</h2>
-          <p class="mu">History and Setup stay locked until <code>OWNER_PIN</code> is set on the server.</p>
+          <p class="mu">Setup stays locked until <code>OWNER_PIN</code> is set on the server.</p>
           <div class="row-actions">
             <button class="btn ghost" data-a="close-modal">Back to Check</button>
           </div>
@@ -589,7 +595,7 @@
     return `
       <div class="sheet pin-sheet">
         <h2>Owner PIN</h2>
-        <p class="mu">History and Setup are locked. Enter the owner PIN to continue.</p>
+        <p class="mu">Setup is locked. Enter the owner PIN to continue.</p>
         <form id="pinForm">
           <label>PIN
             <input class="pin-input" id="ownerPin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="go" aria-label="Owner PIN">
@@ -673,14 +679,14 @@
     renderLockButton();
     renderLiveBanner();
     const main = $('#main');
-    const keepOpen = state.tab === 'history' && state.ownerUnlocked ? openHistoryIds() : [];
+    const keepOpen = state.tab === 'history' ? openHistoryIds() : [];
     if (state.tab === 'check') main.innerHTML = renderCheck();
+    else if (state.tab === 'history') main.innerHTML = renderHistory();
     else if (!state.ownerUnlocked) {
       state.tab = 'check';
       $$('#tabs button').forEach((btn) => btn.classList.toggle('on', btn.dataset.tab === 'check'));
       main.innerHTML = renderCheck();
-    } else if (state.tab === 'history') main.innerHTML = renderHistory();
-    else main.innerHTML = renderSetup();
+    } else main.innerHTML = renderSetup();
     const showBar = state.tab === 'check' && !state.done;
     $('#checkBar').hidden = !showBar;
     if (showBar) refreshStats();
@@ -736,18 +742,11 @@
     state.ownerConfigured = !!status.configured;
     state.ownerUnlocked = !!status.unlocked;
     if (!state.ownerUnlocked) {
-      state.live = { submissions: [] };
-      state.submissions = [];
       stripClientPrices();
     }
   }
 
   async function refreshLive() {
-    if (!state.ownerUnlocked) {
-      state.live = { submissions: [] };
-      renderLiveBanner();
-      return;
-    }
     state.live = await api('/api/live');
     renderLiveBanner();
     if (state.tab === 'history') {
@@ -782,7 +781,7 @@
         body: JSON.stringify({ pin })
       });
       state.ownerUnlocked = true;
-      const next = state.pendingTab || 'history';
+      const next = state.pendingTab || 'setup';
       closeModal();
       await refreshCatalog();
       if (state.done && state.done.id) {
@@ -812,15 +811,14 @@
       await api('/api/owner/lock', { method: 'POST', body: '{}' });
     } catch (e) {}
     state.ownerUnlocked = false;
-    state.live = { submissions: [] };
-    state.submissions = [];
     state.pendingTab = null;
-    state.tab = 'check';
+    if (state.tab === 'setup') state.tab = 'check';
     stripClientPrices();
     closeModal();
     try { await refreshCatalog(); } catch (e) {}
+    try { await refreshLive(); } catch (e) {}
     render();
-    toast('History and Setup locked');
+    toast('Setup locked');
   }
 
   async function loadHistoryDetail(id, body) {
@@ -926,7 +924,7 @@
     const tabBtn = event.target.closest('[data-tab]');
     if (tabBtn) {
       const next = tabBtn.dataset.tab;
-      if ((next === 'history' || next === 'setup') && !state.ownerUnlocked) {
+      if (next === 'setup' && !state.ownerUnlocked) {
         openPinModal(next);
         return;
       }
@@ -940,7 +938,7 @@
         await openOwnerTab(next);
       } catch (err) {
         toast(err.message);
-        if (!state.ownerUnlocked) openPinModal(next);
+        if (next === 'setup' && !state.ownerUnlocked) openPinModal(next);
       }
       return;
     }
@@ -979,10 +977,6 @@
 
     const openHistory = event.target.closest('[data-open-history]');
     if (openHistory) {
-      if (!state.ownerUnlocked) {
-        openPinModal('history');
-        return;
-      }
       try {
         await openOwnerTab('history');
       } catch (err) {
@@ -1177,16 +1171,10 @@
     try {
       const source = new EventSource('/api/events');
       source.addEventListener('hello', (event) => {
-        if (!state.ownerUnlocked) {
-          state.live = { submissions: [] };
-          renderLiveBanner();
-          return;
-        }
         state.live = JSON.parse(event.data);
         renderLiveBanner();
       });
       const onLive = async () => {
-        if (!state.ownerUnlocked) return;
         await refreshLive();
       };
       source.addEventListener('submission', onLive);
@@ -1221,7 +1209,7 @@
     try {
       await refreshOwnerStatus();
       await refreshCatalog();
-      if (state.ownerUnlocked) await refreshLive();
+      await refreshLive();
       render();
       startLive();
     } catch (err) {

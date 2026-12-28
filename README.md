@@ -5,14 +5,14 @@ Mobile-first weekly stock check for Howard's restaurant. Staff fill the Sunday c
 ## What it does
 
 - **Check** — 93 inventory items grouped by supplier, with each supplier's cut-off / order note. Items show the keep/reorder rule from Howard's stock sheet, plus a target level when the rule matches the item unit. JFC items show the supplier unit number. Unit prices and estimated costs stay hidden until the owner unlocks with the PIN. Staff enter In Stock, To Buy, optional expiry, and item note, then confirm and submit. No PIN is required.
-- **History** — newest submissions first, with staff name, buy count, estimated cost, and New / Reviewed / Ordered status. Expand a check to copy a supplier order or export CSV. Owner PIN required.
+- **History** — newest submissions first, with staff name, buy count, and New / Reviewed / Ordered status. Expand a check to copy a supplier order or export CSV. No PIN is required. Estimated costs stay hidden until the owner unlocks. Changing a check's status stays owner-only.
 - **Setup** — add, edit, and delete items, including unit number and unit cost; manage suppliers and cut-off notes; manage units; export the full stock list. Owner PIN required.
 
 The first start seeds SQLite with all 93 items, 19 units, and 15 supplier notes from Howard's previous stock list. Existing databases keep their check history and pick up JFC unit numbers, prices, target levels, and reorder notes on the next start.
 
 ## Owner PIN
 
-History, Setup, item prices, estimated costs, and the API routes behind them stay locked until the owner unlocks with a PIN. Staff can still complete a Check; the server stores catalog prices and sends them on the owner webhook, but it does not return those prices to a staff browser.
+Setup, item prices, estimated costs, History status changes, and the owner API routes stay locked until the owner unlocks with a PIN. Staff can still complete a Check and open History; the server stores catalog prices and sends them on the owner webhook, but it does not return those prices to a staff browser.
 
 Set `OWNER_PIN` on the server. Do not put the real PIN in source code or send it to the browser.
 
@@ -21,9 +21,9 @@ export OWNER_PIN='choose-a-pin'
 npm start
 ```
 
-If `OWNER_PIN` is missing, History, Setup, and prices fail closed: those tabs stay locked, catalog responses omit unit prices, and owner API routes return `401`. Check and submitting a stock count still work.
+If `OWNER_PIN` is missing, Setup and prices fail closed: Setup stays locked, catalog and History responses omit unit prices and estimated costs, and owner API routes return `401`. Check, submitting a stock count, and viewing History still work.
 
-On a shared phone or tablet, tap **Lock** after reviewing History or Setup so the next person only sees Check and no prices.
+On a shared phone or tablet, tap **Lock** after reviewing Setup so the next person only sees Check and History, with no prices.
 
 ## Submission webhook
 
@@ -59,4 +59,4 @@ npm test
 
 ## Live sharing
 
-Phones and Howard's computer talk to the same REST API. Submissions are stored in SQLite. After the owner unlocks, the Latest Submissions banner and History tab refresh from `/api/live`, server-sent events, and a short poll so a new check shows up without a manual reload. While locked, the app does not fetch or show submission history.
+Phones and Howard's computer talk to the same REST API. Submissions are stored in SQLite. The Latest Submissions banner and History tab refresh from `/api/live`, server-sent events, and a short poll so a new check shows up without a manual reload. Those History responses omit prices and estimated costs until the owner unlocks.
