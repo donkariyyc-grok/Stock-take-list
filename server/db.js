@@ -11,6 +11,17 @@ const ITEM_NAME_ALIASES = {
   'Pork Loin - Katsu': ['Pork Lion - Katsu']
 };
 
+const DRINK_NOTE_ITEMS = new Set([
+  'Daruma',
+  'Musk Melon',
+  'Musk Mango',
+  'Ramune - Original',
+  'Ramune - Peach',
+  'Ramune - Lychee',
+  'Ramune - Melon',
+  'Ramune - Watermelon'
+]);
+
 const TARGET_LEVELS_V2_ITEMS = new Set([
   'Eggs',
   'White Vinegar',
@@ -78,6 +89,7 @@ function openDatabase() {
   applyJfcCatalog(db);
   applyTargetLevels(db);
   applyTargetLevelsV2(db);
+  applyDrinkNotes(db);
   return db;
 }
 
@@ -250,6 +262,7 @@ function seedIfEmpty(db) {
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('jfc_catalog_v1', new Date().toISOString());
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('target_levels_v1', new Date().toISOString());
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('target_levels_v2', new Date().toISOString());
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('drink_notes_v1', new Date().toISOString());
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -369,6 +382,36 @@ function applyTargetLevelsV2(db) {
     }
     db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
       'target_levels_v2',
+      new Date().toISOString()
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return { applied: true };
+}
+
+function applyDrinkNotes(db) {
+  const applied = db.prepare('SELECT value FROM meta WHERE key = ?').get('drink_notes_v1');
+  if (applied) return { applied: false };
+
+  const seed = loadSeed();
+  const updateItem = db.prepare(`
+    UPDATE items SET default_note = ?
+    WHERE id = ?
+  `);
+
+  db.exec('BEGIN');
+  try {
+    for (const item of seed.items) {
+      if (!DRINK_NOTE_ITEMS.has(item.name)) continue;
+      const row = findActiveItemByName(db, item.name);
+      if (!row) continue;
+      updateItem.run(String(item.defaultNote || '').trim(), row.id);
+    }
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+      'drink_notes_v1',
       new Date().toISOString()
     );
     db.exec('COMMIT');
@@ -833,18 +876,23 @@ function stockCsv(db) {
   );
 }
 
-function submissionCsv(db, id) {
+function submissionCsv(db, id, options = {}) {
   const submission = getSubmission(db, id);
   if (!submission) return null;
+  const includePrices = options.includePrices !== false;
+  const headers = includePrices
+    ? ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit Number', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note']
+    : ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit Number', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Note'];
   return toCsv(
-    ['Check Date', 'Submitted At', 'Staff Name', 'Status', 'Supplier', 'Supplier Note', 'Item', 'Unit Number', 'Unit', 'In Stock', 'To Buy', 'End Date', 'Unit Cost', 'Line Cost', 'Note'],
+    headers,
     submission.lines.map((line) => {
       const lineCost = line.toBuy > 0 && line.unitCost != null ? line.toBuy * line.unitCost : '';
-      return [
+      const base = [
         submission.checkDate, submission.submittedAt, submission.staffName, submission.status,
         line.supplierName, line.supplierNote, line.itemName, line.sku || '', line.unit,
-        line.inStock ?? '', line.toBuy ?? '', line.endDate || '', line.unitCost ?? '', lineCost, line.itemNote
+        line.inStock ?? '', line.toBuy ?? '', line.endDate || ''
       ];
+      return includePrices ? [...base, line.unitCost ?? '', lineCost, line.itemNote] : [...base, line.itemNote];
     })
   );
 }
